@@ -1,0 +1,137 @@
+/* ==========================================================================
+   Vid2Note 视觉体系 v2（2026-11-16 全局换肤第一批）——回退锚点文件
+   --------------------------------------------------------------------------
+   隔离原则：本文件（+fonts.css/tailwind.css）为纯样式层，main.css 顶部各一行
+   @import；删除 import 行+删除本文件即可完整回到旧观感（组件样式本批不引用
+   本文件任何新 token，现有 --v2n-accent 保持定义、仅值改指新主色阶）。
+   完整回退：git revert ui-baseline-20261116..HEAD -- vid2note-web
+   --------------------------------------------------------------------------
+   本文件职责：
+   ① 自有设计 tokens：品牌蓝阶 50~900 / 中性阶 / 圆角三级 / 阴影三级 / 字重三级；
+   ② Element Plus 全局换肤：primary 渐变阶、圆角 base、阴影、填充色、文字色
+      全部指到自有 tokens——所有 EP 组件跟随，不改任何组件代码；
+   ③ 暗色主题（html.dark）独立换肤：EP 暗色的 light-N 阶按「向暗底混色」重算，
+      防亮色 tint 在暗底造成对比度事故。
+   ========================================================================== */
+
+/* ---------- 1. 自有 tokens（亮色为基；静态色板不随主题翻转，主题差异在 EP 覆盖层处理） ---------- */
+:root {
+  /* 品牌蓝阶（靛蓝档，锚定原主色 #3a6ff0 = 500） */
+  --v2n-brand-50: #eff3ff;
+  --v2n-brand-100: #dfe7fe;
+  --v2n-brand-200: #c5d4fd;
+  --v2n-brand-300: #9db8fb;
+  --v2n-brand-400: #6e92f8;
+  --v2n-brand-500: #3a6ff0;
+  --v2n-brand-600: #2f5bdb;
+  --v2n-brand-700: #2749b4;
+  --v2n-brand-800: #223d92;
+  --v2n-brand-900: #1e3473;
+
+  /* 中性色阶（冷灰，hue≈225 与品牌蓝同族）：文字三级 / 边框两级 / 背景两级 */
+  --v2n-neutral-25: #f7f8fc;
+  --v2n-neutral-50: #f0f2f9;
+  --v2n-neutral-100: #e7eaf4;
+  --v2n-neutral-150: #dde1ee;
+  --v2n-neutral-200: #d2d8e7;
+  --v2n-neutral-300: #b3bad1;
+  --v2n-neutral-400: #959dbb;
+  --v2n-neutral-500: #79809e;
+  --v2n-neutral-600: #5e6480;
+  --v2n-neutral-700: #4a5068;
+  --v2n-neutral-800: #363c52;
+  --v2n-neutral-900: #262b3d;
+
+  /* 圆角三级（EP base 同步从 4px 提到 8px） */
+  --v2n-radius-sm: 8px;
+  --v2n-radius-md: 12px;
+  --v2n-radius-lg: 16px;
+
+  /* 阴影三级 */
+  --v2n-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
+  --v2n-shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --v2n-shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.14);
+
+  /* 字重三级 */
+  --v2n-fw-regular: 400;
+  --v2n-fw-medium: 500;
+  --v2n-fw-bold: 600;
+
+  /* ---------- 2. EP 全局换肤（亮色）：全部指到自有 tokens ---------- */
+  /* primary 及渐变阶（EP 组件 hover/禁用/浅底由 light-N 阶混出） */
+  --el-color-primary: var(--v2n-brand-500);
+  --el-color-primary-light-3: var(--v2n-brand-400);
+  --el-color-primary-light-5: var(--v2n-brand-300);
+  --el-color-primary-light-7: var(--v2n-brand-200);
+  --el-color-primary-light-8: var(--v2n-brand-100);
+  --el-color-primary-light-9: var(--v2n-brand-50);
+  --el-color-primary-dark-2: var(--v2n-brand-600);
+
+  /* 圆角：base 4px→8px（small/round 保持 EP 原值） */
+  --el-border-radius-base: var(--v2n-radius-sm);
+
+  /* 阴影（EP 三档：lighter/light/dark + 基础档） */
+  --el-box-shadow: var(--v2n-shadow-md);
+  --el-box-shadow-light: var(--v2n-shadow-md);
+  --el-box-shadow-lighter: var(--v2n-shadow-sm);
+  --el-box-shadow-dark: var(--v2n-shadow-lg);
+
+  /* 填充色（hover 底/输入底/表格斑马纹等） */
+  --el-fill-color: var(--v2n-neutral-100);
+  --el-fill-color-light: var(--v2n-neutral-50);
+  --el-fill-color-lighter: var(--v2n-neutral-25);
+  --el-fill-color-extra-light: var(--v2n-neutral-25);
+  --el-fill-color-dark: var(--v2n-neutral-150);
+  --el-fill-color-darker: var(--v2n-neutral-200);
+  --el-fill-color-blank: #ffffff;
+
+  /* 文字色（三级+占位+禁用，冷灰对齐自有中性阶） */
+  --el-text-color-primary: var(--v2n-neutral-900);
+  --el-text-color-regular: var(--v2n-neutral-700);
+  --el-text-color-secondary: var(--v2n-neutral-500);
+  --el-text-color-placeholder: var(--v2n-neutral-400);
+  --el-text-color-disabled: var(--v2n-neutral-300);
+}
+
+/* ---------- 3. 现有 --v2n-accent 指到新主色阶（全站引用点自动跟随；暗色保持原暗色主值） ---------- */
+:root {
+  --v2n-accent: var(--v2n-brand-500);
+}
+
+/* ---------- 暗色主题（html.dark）：EP light-N 阶按向暗底 #141414 混色重算 ----------
+   暗色下 light-N 的语义是「primary 向暗底混 N0%」——沿用亮色的浅蓝 tint 会在暗底
+   出现刺眼亮块（对比度事故），故独立重算；文字/填充同步换暗色冷灰阶。 */
+html.dark {
+  /* 暗色主色：沿用现网暗色 accent #5b8cff（亮一档），light-N 阶 = #5b8cff 向 #141414 混色 */
+  --el-color-primary: #5b8cff;
+  --el-color-primary-light-3: #4668b9; /* 70% color + 30% bg */
+  --el-color-primary-light-5: #38508a; /* 50% */
+  --el-color-primary-light-7: #29385b; /* 30% */
+  --el-color-primary-light-8: #222c43; /* 20% */
+  --el-color-primary-light-9: #1b202c; /* 10%（hover 浅底=暗蓝灰 tint） */
+  --el-color-primary-dark-2: #82a4ff; /* 暗色下 hover 反向提亮 */
+
+  /* 暗色填充（冷灰 tint，对齐 EP 暗色明度带） */
+  --el-fill-color: #232838;
+  --el-fill-color-light: #1e2230;
+  --el-fill-color-lighter: #1a1d29;
+  --el-fill-color-extra-light: #171a26;
+  --el-fill-color-dark: #2a3044;
+  --el-fill-color-darker: #323a52;
+  --el-fill-color-blank: #14161f;
+
+  /* 暗色文字（冷灰，primary 提亮保对比） */
+  --el-text-color-primary: #e8ebf6;
+  --el-text-color-regular: #c9cede;
+  --el-text-color-secondary: #9aa1b5;
+  --el-text-color-placeholder: #5e6478;
+  --el-text-color-disabled: #494f63;
+
+  /* 暗色阴影：加深 */
+  --v2n-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --v2n-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.45);
+  --v2n-shadow-lg: 0 12px 32px rgba(0, 0, 0, 0.55);
+
+  /* 暗色 accent：与暗色主色同值（现有引用点跟随） */
+  --v2n-accent: #5b8cff;
+}

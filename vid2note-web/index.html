@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- PWA：浏览器据此提供「安装到桌面/主屏幕」（Android 需 HTTPS 安全上下文，见 docs/03 安装章节） -->
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <meta name="theme-color" content="#0f1115" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Vid2Note" />
+    <!-- interactive-widget=resizes-content（2026-12-14 用户真机反馈「输入区与键盘之间有空隙」）：
+         让浏览器在软键盘弹起时**缩小布局视口**（而不是只缩可视视口）。这样抽屉面板的 `bottom:0`
+         天然贴在键盘上沿，不依赖 JS 计算 innerHeight/visualViewport 的差值——那条路在部分安卓浏览器
+         上会把「已被键盘顶掉的地址栏」也算进被遮挡高度，导致面板底边多留一个地址栏的空隙。
+         不支持的旧内核会忽略该值，行为回到 JS 避让（AiAssistant.vue 的 visualViewport 逻辑）。 -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <title>视频笔记工作台 · Vid2Note</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

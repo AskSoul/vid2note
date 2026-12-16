@@ -1,0 +1,62 @@
+# Windows 便携包（方案 B）profile：无 Docker / MySQL / Redis / Python。
+# 由启动器设置 spring.profiles.active=portable 与 VID2NOTE_DATA_DIR；数据全部落在 data/ 下。
+# 数据库 = SQLite（WAL + busy_timeout），KV = 内存实现，文件 = data/files。
+spring:
+  servlet:
+    multipart:
+      # 本地 ASR 扩展包可从设置页上传 zip 安装（约 0.5~1GB）
+      max-file-size: 1200MB
+      max-request-size: 1250MB
+  datasource:
+    url: jdbc:sqlite:${VID2NOTE_DATA_DIR:./data}/vid2note.db?busy_timeout=15000&journal_mode=WAL&synchronous=NORMAL
+    driver-class-name: org.sqlite.JDBC
+    username: ""
+    password: ""
+    hikari:
+      maximum-pool-size: 8
+      minimum-idle: 1
+      connection-timeout: 30000
+  sql:
+    init:
+      mode: always
+      encoding: UTF-8
+      schema-locations: classpath:sql/schema-sqlite.sql
+      continue-on-error: false
+  data:
+    redis:
+      repositories:
+        enabled: false
+  web:
+    resources:
+      # 便携版由 PortableWebConfig 统一托管 jar 内 static/ 并做 SPA fallback，关闭 Boot 默认 /** 静态映射
+      add-mappings: false
+
+management:
+  health:
+    redis:
+      enabled: false
+
+server:
+  # 便携版默认只监听本机回环（无登录鉴权，禁止直接暴露局域网/公网）；需要局域网访问可设 SERVER_ADDRESS=0.0.0.0
+  address: ${SERVER_ADDRESS:127.0.0.1}
+
+vid2note:
+  kv-mode: memory
+  file:
+    root: ${VID2NOTE_DATA_DIR:./data}/files
+  ytdlp-bin: ${VID2NOTE_YTDLP_BIN:./bin/yt-dlp.exe}
+  ffmpeg-bin: ${VID2NOTE_FFMPEG_BIN:./bin/ffmpeg.exe}
+  asr:
+    sidecar-url: ${VID2NOTE_ASR_SIDECAR_URL:http://127.0.0.1:8800}
+  pipeline:
+    # 便携版单机运行：线程数收敛，避免 SQLite 写入并发过高
+    pipeline-threads: 3
+    max-concurrent-user-tasks: 2
+    max-concurrent-user-tasks-cloud: 2
+    callback-base-url: ${VID2NOTE_CALLBACK_BASE_URL:http://127.0.0.1:${SERVER_PORT:8080}}
+  portable:
+    asr-extension:
+      # 本地语音识别扩展包下载源（GitHub Releases；可配置镜像或由 data/config/asr-extension-urls.txt 覆盖）
+      urls:
+        - ${VID2NOTE_ASR_EXTENSION_URL:https://github.com/AskSoul/vid2note/releases/download/v${VID2NOTE_VERSION:0.1.0}/vid2note-asr-extension-win64-v${VID2NOTE_VERSION:0.1.0}.zip}
+      sha256: ${VID2NOTE_ASR_EXTENSION_SHA256:}

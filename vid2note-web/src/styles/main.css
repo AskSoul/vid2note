@@ -1,0 +1,2030 @@
+/* ===== 视觉体系 v2 回退锚点（2026-11-16 换肤第一批）：删除下面三行 import+删除
+   src/styles/{theme-v2,fonts,tailwind}.css 三文件即可完整回到旧观感（vite.config.ts
+   的 tailwind 插件行一并删则构建也回旧产物）——完整回退：git revert ui-baseline-20261116..HEAD -- vid2note-web ===== */
+@import './theme-v2.css';
+@import './fonts.css';
+@import './tailwind.css';
+
+/* Vid2Note 全局样式（双主题：亮色默认，html.dark 覆盖为暗色） */
+:root {
+  --v2n-bg: #f5f6fa;
+  --v2n-panel: #ffffff;
+  --v2n-panel-2: #eef1f7;
+  --v2n-border: #d9dee8;
+  --v2n-text: #2c3345;
+  --v2n-text-dim: #6b7386;
+  --v2n-accent: #3a6ff0;
+  --v2n-heading: #1a2233;
+  --v2n-map-line: #a8b2c6;
+  --v2n-scrollbar: #c3cad6;
+}
+html.dark {
+  --v2n-bg: #0f1115;
+  --v2n-panel: #171a21;
+  --v2n-panel-2: #1d212b;
+  --v2n-border: #2a2f3c;
+  --v2n-text: #d7dbe4;
+  --v2n-text-dim: #8a92a5;
+  --v2n-accent: #5b8cff;
+  --v2n-heading: #eef1f7;
+  --v2n-map-line: #4a5570;
+  --v2n-scrollbar: #333a4a;
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--v2n-bg);
+  color: var(--v2n-text);
+  /* Latin 字体必须排在 CJK 之前：雅黑把英文弯引号 '(U+2019) 当中文单引号渲染成全角，英文标题/文稿会变成 You ' re；
+     'MiSans VF' 插在 Latin 系统字体之后 CJK 系统字体之前——Latin 仍走系统字体（弯引号坑不复发），CJK 由 MiSans 接管（fonts.css 可变字体切片自托管） */
+  font-family: -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'MiSans VF', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-size: 14px;
+  /* PWA 安装到桌面（standalone 壳）后的刘海/手势条避让：浏览器模式 env() 恒为 0，无影响；
+     border-box 抵消 padding 对 height:100% 的撑出 */
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  box-sizing: border-box;
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--v2n-scrollbar);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.page {
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 20px 24px;
+}
+
+.panel {
+  background: var(--v2n-panel);
+  border: 1px solid var(--v2n-border);
+  border-radius: 12px;
+  padding: 20px;
+}
+
+.muted {
+  color: var(--v2n-text-dim);
+  font-size: 12px;
+}
+
+/* 难度徽标（2026-11-15 素材难度分级 docs/07）：工作台卡片 muted 行 / 素材库卡片 meta 行共用 */
+.lv-badge {
+  display: inline-block;
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+  border-radius: 4px;
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+  vertical-align: baseline;
+}
+
+/* ---------- Markdown 总结排版 ----------
+   文字缩放（2026-11-15 设置→常规「文字大小」）：--sum-text-scale 由 SummaryPane 根元素下发（1=默认），
+   其他 .summary-prose 使用处（笔记导出预览等）不设该变量=默认大小 */
+.summary-prose {
+  line-height: 1.75;
+  font-size: calc(14px * var(--sum-text-scale, 1));
+  color: var(--v2n-text);
+  word-break: break-word;
+}
+.summary-prose h1,
+.summary-prose h2,
+.summary-prose h3 {
+  color: var(--v2n-heading);
+  border-bottom: 1px solid var(--v2n-border);
+  padding-bottom: 6px;
+  margin: 18px 0 10px;
+}
+.summary-prose h2 {
+  font-size: calc(16px * var(--sum-text-scale, 1));
+  color: var(--v2n-accent);
+}
+.summary-prose ul {
+  padding-left: 20px;
+  margin: 8px 0;
+}
+.summary-prose li {
+  margin: 4px 0;
+}
+.summary-prose blockquote {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--v2n-accent);
+  background: var(--v2n-panel-2);
+  color: var(--v2n-text-dim);
+  border-radius: 4px;
+}
+.summary-prose code {
+  background: var(--v2n-panel-2);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+/* 代码块换行优先（2026-11-15 句子笔记长行反馈）：浏览器默认 white-space:pre 不换行，
+   长代码行把整个预览容器撑出横向滚动（整篇内容左右移动），改为就地折行 */
+.summary-prose pre {
+  margin: 8px 0;
+  padding: 8px 12px;
+  background: var(--v2n-panel-2);
+  border-radius: 6px;
+  overflow-x: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.summary-prose pre code {
+  background: none;
+  padding: 0;
+  border-radius: 0;
+}
+
+/* ---------- markmap 主题适配（技术文档 §5.5） ---------- */
+.mindmap-wrap {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  position: relative;
+}
+.mindmap-wrap svg {
+  width: 100%;
+  height: 100%;
+}
+.mindmap-wrap foreignObject div {
+  color: var(--v2n-text) !important;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.mindmap-wrap .markmap-node-line {
+  stroke: var(--v2n-map-line);
+}
+
+/* ---------- 认证页 ---------- */
+.auth-wrapper {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(800px 400px at 20% 0%, rgba(91, 140, 255, 0.12), transparent),
+    var(--v2n-bg);
+}
+.auth-card {
+  width: 400px;
+  padding: 36px 32px;
+  background: var(--v2n-panel);
+  border: 1px solid var(--v2n-border);
+  border-radius: 16px;
+}
+.auth-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-size: 22px;
+  font-weight: 700;
+  margin-bottom: 4px;
+  color: var(--v2n-heading);
+}
+.auth-sub {
+  text-align: center;
+  margin-bottom: 24px;
+}
+
+/* ---------- 页面骨架：顶栏固定不滚动，内容区独立滚动（滚动条只出现在顶栏下方） ---------- */
+.view-root {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.page-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+/* 工作台/设置页：隐藏滚动条（滚动功能保留，滚轮/触控板/拖拽照常） */
+.hide-scrollbar {
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* 旧 Edge */
+}
+.hide-scrollbar::-webkit-scrollbar {
+  display: none; /* Chrome / Safari / Electron */
+}
+/* 批量下载弹窗「下载设置」折叠面板：行式布局（标签左对齐、控件右对齐），与设置→下载设置同一份 dlPrefs */
+.dl-set-collapse {
+  margin-top: 10px;
+  border-top: none;
+  border-bottom: none;
+  --el-collapse-border-color: transparent;
+}
+.dl-set-collapse .el-collapse-item__header {
+  height: 34px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+}
+.dl-set-collapse .el-collapse-item__content {
+  padding-bottom: 4px;
+}
+.dl-set-title {
+  font-size: 13px;
+}
+.dl-set-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+  font-size: 13px;
+}
+.dl-set-row > span {
+  color: var(--el-text-color-regular);
+}
+.dl-set-note {
+  padding: 5px 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--el-text-color-secondary);
+}
+/* 分组管理 / 分类管理弹窗「最大化」：正文撑满剩余高度，列表行自适应填满
+   （行数少时按剩余高度均分拉伸不留空白；行数多时保持最小行高、列表区自己滚动） */
+.wb-cat-dialog.is-fullscreen,
+.wb-group-dialog.is-fullscreen {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.wb-cat-dialog.is-fullscreen .el-dialog__body,
+.wb-group-dialog.is-fullscreen .el-dialog__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.wb-group-dialog.is-fullscreen .gm-tree {
+  flex: 1;
+  min-height: 0;
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.wb-group-dialog.is-fullscreen .gm-row {
+  flex: 1;
+  min-height: 64px;
+  padding: 12px 6px;
+  font-size: 16px;
+}
+.wb-group-dialog.is-fullscreen .gm-row .el-icon {
+  font-size: 22px;
+}
+.wb-cat-dialog.is-fullscreen .cat-row {
+  flex: 1;
+  min-height: 64px;
+  padding: 12px 6px;
+  font-size: 16px;
+}
+.wb-cat-dialog.is-fullscreen .cat-name {
+  font-size: 17px;
+}
+
+/* ---------- 顶栏 ---------- */
+.topbar {
+  height: 56px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 0 24px;
+  background: var(--v2n-panel);
+  border-bottom: 1px solid var(--v2n-border);
+}
+/* 历史/订阅动作组（2026-12-11 用户反馈「两个入口间距太大、新动态角标离订阅字样太远」）：
+   原来两个 el-button 各自带 15px 左右内边距，加上顶栏 16px gap，文字间距接近 50px。
+   收进一个 2px 间距的组 + 按钮内边距收紧到 8px，既保留图标点击热区，又让「历史 / 订阅」贴近。 */
+.topbar .topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+.topbar .topbar-actions .hist-btn {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.topbar .follow-badge-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+.topbar .brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--v2n-heading);
+  cursor: pointer;
+  user-select: none;
+}
+/* 频道任务页的品牌名（2026-12-08 用户反馈「创作者名称会纵向横向溢出」）：
+   顶栏是固定 56px 的 flex 行，而 .brand 默认 white-space:normal + min-width:auto，
+   中文长名（如「疯狂赚钱实验室」）会被逐字拆成竖排单列（实测 brandH 69 > topbarH 57），
+   并把右侧历史/订阅/账号图标挤出视口。这里强制单行 + 省略号 + 允许收缩。
+   完整名称通过 title 悬停（桌面）/长按（手机）查看。 */
+.topbar .brand.chan-brand {
+  display: block; /* inline-flex 下 text-overflow 不生效，需 block/inline-block */
+  min-width: 0; /* flex 项默认为 auto，不改成 0 就不会收缩，省略号永远不出现 */
+  flex: 0 1 auto; /* 可收缩、不放大：优先让名称让步，保住右侧图标 */
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+/* 账号名（2026-12-08）：原来是裸文本节点，overflow:hidden 只会硬裁不出省略号；
+   包一层 .acct-name 后统一单行省略。桌面 max-width 放宽（空间足），手机端在 MQ 里收紧。 */
+.topbar .acct-name {
+  display: inline-block;
+  max-width: 22vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+/* 平台标签同样不允许把顶栏撑开；窄屏优先保留名称 */
+.topbar .chan-plat {
+  flex: none;
+  max-width: 30vw;
+  overflow: hidden;
+}
+.topbar .chan-plat .el-tag__content {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+/* 返回按钮固定宽度，不被压缩 */
+.topbar .chan-back {
+  flex: none;
+}
+
+/* ---------- 任务卡片 ---------- */
+.task-grid {
+  display: grid;
+  /* min(100%, 330px)：容器比 330px 窄时（小屏手机单列）不再横向溢出 */
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 330px), 1fr));
+  gap: 14px;
+}
+.task-card {
+  position: relative; /* 拖动插入指示线伪元素定位锚（2026-11-18） */
+  background: var(--v2n-panel);
+  border: 1px solid var(--v2n-border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+  /* 手机端：禁双击缩放保证点击响应；禁长按选择/菜单，让「长按拖动」手势可用 */
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+/* ---------- 工作台创建入口（手机端堆叠） ---------- */
+.create-row {
+  display: flex;
+  gap: 10px;
+}
+/* 卡片操作区（分组卡/笔记卡按钮行）：布局从内联收进类，手机端媒体查询里统一收紧间距 */
+.card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  row-gap: 6px;
+}
+.task-card:hover {
+  border-color: var(--v2n-accent);
+}
+/* 简洁模式（设置→常规）：卡片操作按钮已收进右键菜单，整卡可点直接打开 */
+.task-grid.grid-compact .task-card {
+  cursor: pointer;
+}
+
+/* ---------- #13 工作台三视图（2026-11-17）：列表 / 图文（卡片视图样式原样） ---------- */
+/* 视图切换控件（筛选条最左）：三枚小按钮 */
+.view-switch {
+  display: inline-flex;
+  border: 1px solid var(--v2n-border);
+  border-radius: 8px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.view-switch button {
+  width: 34px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  background: var(--v2n-panel);
+  color: var(--v2n-text-dim);
+  cursor: pointer;
+}
+.view-switch button + button {
+  border-left: 1px solid var(--v2n-border);
+}
+.view-switch button.on {
+  background: var(--el-color-primary);
+  color: #fff;
+}
+/* 列表/图文视图：网格改单列纵向流（分区头+行/图卡由 grid 自由排布） */
+.task-grid.is-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.task-grid.is-gallery {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+/* 分区头与该视图任务卡同形态同尺寸（2026-11-18 用户口径二改：横贯条→同尺寸卡/行）：
+   gallery=gal-card 同尺寸封面卡（.sec-head-gal，模板携带 gal-card 类直接继承网格尺寸）；
+   list=list-row 同高行（.sec-head-list 携带 list-row 类），仅以底色/图标区分 */
+/* 分组行（列表视图）：与 list-row 同尺寸，底色区分（可拖） */
+.task-card.sec-head-list {
+  background: var(--v2n-panel-2, #f5f7fa);
+  cursor: grab;
+  min-height: 0;
+}
+/* 分组卡（图文视图）：与 gal-card 同尺寸，封面位改文件夹占位 */
+.task-card.sec-head-gal {
+  cursor: grab;
+  min-height: 0;
+}
+.task-card.sec-head-gal .sec-cover-folder {
+  background: rgba(91, 140, 255, 0.08);
+  color: var(--v2n-accent, #3b82f6);
+}
+.task-card.sec-head-gal .gal-title {
+  cursor: pointer;
+}
+.task-card.sec-head-gal .gal-title:hover {
+  color: var(--v2n-accent, #3b82f6);
+}
+.task-card.sec-head-gal .gal-meta {
+  white-space: normal;
+}
+/* 分组名（列表行内）：加粗可点 */
+.sec-head-list .lr-title {
+  font-weight: 700;
+  color: var(--v2n-heading, #1f2329);
+}
+.sec-head-list .lr-title:hover {
+  color: var(--v2n-accent, #3b82f6);
+}
+/* 列表行（2026-11-18 #5 对齐改版）：标题占左（弹性撑开），右侧信息=定宽列竖向对齐——
+   徽标组 210px、元信息 280px（平台 64/时长段 64/时间右对齐），分组行计数复用 .lr-meta 右缘同列 */
+.task-card.list-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+  min-height: 0;
+}
+.list-row .lr-title {
+  font-size: 13.5px;
+  color: var(--v2n-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+.list-row:hover {
+  border-color: var(--v2n-accent);
+}
+.list-row .lr-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  width: 210px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+/* 2026-12-05 用户反馈：难度徽标（.lv-badge 18px）、状态 el-tag（20px）、分类文字三者高度不一，
+   align-items:center 下基线错位、视觉上歪。统一为同一盒高 20px + 同字号行高，上下严格对齐。 */
+.list-row .lr-badges > .lv-badge,
+.list-row .lr-badges > .el-tag,
+.list-row .lr-badges > .lr-cat {
+  height: 20px;
+  line-height: 20px;
+  padding-top: 0;
+  padding-bottom: 0;
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  margin: 0;
+  vertical-align: middle;
+}
+.list-row .lr-badges > .lr-cat {
+  font-size: 12px;
+  line-height: 20px;
+}
+/* el-tag 内部还有一层 span，统一其行高避免 1px 漂移 */
+.list-row .lr-badges > .el-tag > span {
+  line-height: 20px;
+  display: inline-flex;
+  align-items: center;
+}
+/* 搜索行多一枚「📁 分组名」徽标，列加宽一档，列间仍互相垂直对齐 */
+.list-row.search-row .lr-badges {
+  width: 280px;
+}
+.list-row .lr-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  flex-shrink: 0;
+  width: 280px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.list-row .lrm-plat {
+  flex: 0 0 64px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.list-row .lrm-mid {
+  flex: 0 0 64px;
+  overflow: hidden;
+}
+.list-row .lrm-time {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 分组行计数：右缘与任务行时间列同列 */
+.task-card.sec-head-list .lr-meta {
+  justify-content: flex-end;
+}
+.list-row .lr-cat {
+  font-size: 12px;
+}
+/* #31 列表行底 2px 实时进度条：absolute 贴底不占布局不改行高，处理中恒显（不受 statusTag 开关限制） */
+.list-row .lr-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--el-color-primary);
+  border-radius: 0 2px 0 0;
+  transition: width 0.3s;
+  pointer-events: none;
+}
+/* 图文卡：上封面下信息 */
+.task-card.gal-card {
+  padding: 0;
+  overflow: hidden;
+  cursor: pointer;
+  min-height: 0;
+  /* 2026-12-06 #69 内存专项 P2 结论（保留说明，勿重复踩坑）：
+     试过 content-visibility:auto + contain-intrinsic-size 跳过离屏卡片的布局/绘制，
+     但实测**副作用致命**——被跳过的渲染子树里的 <img> 连网络请求都不会发出
+     （performance resource 里 cover 条目为 0），等于封面必须滚到才加载，
+     而且 content-visibility 与 loading=lazy 的判定交互不稳定。
+     更重要的是：本项目真正的内存大头是「封面按原图解码」（已由 cover-s.jpg 480px 解决），
+     离屏卡片的 style/layout 开销只在滚动瞬间占用主线程、不常驻内存，
+     关掉它换不来常驻收益却引入加载回归，故不采用。
+     真正有效的 P2 手段见下方 .gal-cover img 的 decoding=async。 */
+}
+.gal-card .gal-cover {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  background: var(--v2n-panel-2, #f5f7fa);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--v2n-text-dim);
+}
+.gal-card .gal-cover img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+/* #51（2026-12-04）封面加载失败的占位兜底：失败态渲染图标而非永久隐藏 img */
+.gal-card .gal-cover .gal-cover-fb {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--v2n-text-dim);
+}
+/* #31 图文封面底部渐变进度浮层：absolute 覆盖不改卡高（与已完成卡等高），完成后自动消失 */
+.gal-card .gal-processing {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 6px 8px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.55));
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  pointer-events: none;
+}
+.gal-card .gal-processing .galp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.gal-card .gal-processing .galp-label {
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.gal-card .gal-processing .galp-detail {
+  font-size: 10px;
+  opacity: 0.85;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.gal-card .gal-processing .galp-bar {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.3);
+  overflow: hidden;
+}
+.gal-card .gal-processing .galp-fill {
+  display: block;
+  height: 100%;
+  background: var(--el-color-primary);
+  transition: width 0.3s;
+}
+.gal-card .gal-info {
+  padding: 8px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  /* 2026-12-05 用户要求：底部信息行恒贴卡片底部（不因标题/徽标行高矮而上移） */
+  flex: 1 1 auto;
+  justify-content: flex-start;
+}
+/* #43（2026-12-04 用户口径）：标题由单行省略改两行（桌面 1280 也两行），等高由 .gal-badges 占位行维持。
+   注意：基础 .task-title 带 white-space:nowrap，必须显式覆盖为 normal，否则 -webkit-line-clamp 不生效。 */
+.gal-card .gal-title {
+  font-size: 13px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  text-overflow: clip;
+  word-break: break-word;
+  line-height: 1.45;
+  /* #43 尾巴（2026-12-08 收口）：原来只有 max-height（上限两行）没有 min-height，
+     标题只有一行的卡片会比两行的矮一截，同排参差。补 min-height 恒占两行高——
+     与 add_badges 那次「分组卡补空白占位行→与笔记卡等高」同一手法。 */
+  min-height: calc(13px * 1.45 * 2);
+  max-height: calc(13px * 1.45 * 2 + 1px);
+}
+.gal-card .gal-meta {
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* #43：底部一行——平台·时长·时间居左（可省略），分类标签居右（不可压缩、超长省略） */
+.gal-card .gal-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.gal-card .gal-foot .gal-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.gal-card .gal-foot .gal-cat {
+  flex: 0 1 auto;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: right;
+}
+.gal-card .gal-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  /* 2026-12-05-3：原来恒占 22px 是为了卡片等高（难度/分类徽标曾在这一行），
+     但徽标已移到封面左下/右下，这行只剩余空占位 → 用户反馈「中间这行空白」。
+     改为只有真有内容时才占高度（:empty 时收为 0），卡片等高由 .gal-title 两行 + .gal-foot
+     margin-top:auto 保证，不再靠空行。 */
+  min-height: 0;
+}
+.gal-card .gal-badges:not(:empty) {
+  min-height: 22px;
+}
+/* 2026-12-05：底部信息行用 margin-top:auto 推到卡片最底部，
+   即使标题只有一行 / 没有徽标，也不会把 meta 行往上顶 */
+.gal-card .gal-foot {
+  margin-top: auto;
+}
+/* 2026-12-05-3：原「徽标行恒占位 22px」规则已删除 —— 徽标移到封面后这行是纯空白，
+   用户明确要去掉。卡片等高由 .gal-title 两行高度 + .gal-foot margin-top:auto 维持。 */
+/* 2026-12-05 用户要求：任务状态标签移到封面右上角 */
+.gal-card .gal-cover-status {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  display: inline-flex;
+  gap: 4px;
+}
+/* 2026-12-05-2 用户要求：难度徽标盖在封面左下角、分类标签盖在封面右下角。
+   两者各自受设置开关控制（showLevel / showCatTag），互不影响；半透明深色底保证浅色封面上可读。 */
+.gal-card .gal-cover-lv,
+.gal-card .gal-cover-cat {
+  position: absolute;
+  bottom: 6px;
+  z-index: 2;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 1.5;
+  border-radius: 6px;
+  padding: 1px 7px;
+}
+.gal-card .gal-cover-lv {
+  left: 6px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+}
+.gal-card .gal-cover-cat {
+  right: 6px;
+  background: rgba(0, 0, 0, 0.42);
+  color: #f2f4f8;
+  font-size: 12px;
+  text-align: right;
+}
+/* 2026-12-05：标题恒占两行高度（即使只有一行也留空第二行），保证下方信息行不被上提 */
+.gal-card .gal-title {
+  min-height: calc(13px * 1.45 * 2 + 1px);
+}
+.gal-card .gal-check {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 1;
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 6px;
+}
+.gal-card.drop-target,
+.list-row.drop-target {
+  border-color: var(--el-color-primary);
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset;
+}
+
+/* ---------- 让位式排序 ghost 占位（2026-11-18 桌面图标式，列表/图文）：插入点虚框 ---------- */
+.drag-ghost {
+  pointer-events: none;
+  /* 精确尺寸：内联宽高=源卡 rect；必须 border-box + 去 padding（.task-card 为 content-box，
+     否则 padding 14/16 会撑大 36px → 列表/网格底部高度变化） */
+  box-sizing: border-box;
+  padding: 0;
+  border: 2px dashed var(--el-color-primary, #3a6ff0);
+  border-radius: 10px;
+  background: rgba(91, 140, 255, 0.07);
+}
+/* 尺寸由内联 dragGhostSize 精确指定（源卡 rect），此处只兜底极端情况 */
+.drag-ghost-row {
+  min-height: 0;
+}
+.drag-ghost-card {
+  min-height: 0;
+}
+/* 拖动提示条内的分组落点提示（卡中部悬停时出现） */
+.drag-hint-drop {
+  display: inline-block;
+  flex-shrink: 0;
+  max-width: 40vw;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 手机端（≤768）：列表行裁剪次要列（徽标组收进第二行流式），图文两列 */
+@media (max-width: 768px) {
+  .task-grid.is-list .list-row {
+    flex-wrap: wrap;
+    row-gap: 3px;
+  }
+  .task-grid.is-list .list-row .lr-title {
+    flex: 1 1 100%;
+    min-width: 0;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  /* 桌面定宽列（徽标/平台/时长/时间）在窄屏全部退回流式布局 */
+  .task-grid.is-list .list-row .lr-badges {
+    width: auto;
+    overflow: visible;
+  }
+  .task-grid.is-list .list-row .lr-meta {
+    margin-left: 0;
+    flex: 1 1 100%;
+    width: auto;
+    text-align: left;
+    white-space: normal;
+  }
+  .task-grid.is-list .list-row .lrm-plat,
+  .task-grid.is-list .list-row .lrm-mid,
+  .task-grid.is-list .list-row .lrm-time {
+    flex: initial;
+    min-width: 0;
+    overflow: visible;
+    text-align: left;
+  }
+  .task-grid.is-gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  /* 视图切换并入第三行控件群（2026-11-18 用户真机反馈：孤行松散）——排在占位 div 后=行尾；
+     占位 spacer 手机端隐藏（flex:1 会吃掉行内空间把切换挤到孤行），第三行=[排序 批量报价 计数 切换] */
+  .filter-bar > .bar-spacer {
+    display: none;
+  }
+  .filter-bar > .view-switch {
+    order: 5;
+  }
+}
+/* ---------- 简洁模式右键菜单（Teleport 到 body 的 fixed 浮层） ---------- */
+.ctx-menu {
+  position: fixed;
+  z-index: 4000;
+  min-width: 148px;
+  max-width: 240px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  overflow-x: hidden; /* 内容超宽不出现横向滚动（div 项 border-box 后不会再溢出，双保险） */
+  padding: 5px;
+  background: var(--v2n-panel);
+  border: 1px solid var(--v2n-border);
+  border-radius: 10px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
+}
+.ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  /* div 项（如「笔记分类 ▶」）默认 content-box：width:100% + 左右 padding 撑出 20px 横向溢出=菜单左右滚动、图标被裁 */
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--v2n-text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ctx-item:hover {
+  background: var(--v2n-panel-2, rgba(127, 127, 127, 0.12));
+}
+.ctx-item.primary {
+  color: var(--v2n-accent, #3b82f6);
+  font-weight: 600;
+}
+.ctx-item.danger {
+  color: var(--v2n-danger, #f56c6c);
+}
+.ctx-item.is-active {
+  color: var(--v2n-accent, #3b82f6);
+}
+.ctx-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--v2n-border);
+}
+/* 带子菜单的项（Windows 桌面式：hover 右侧展开悬浮子菜单，▶ 靠右） */
+.ctx-item.has-sub {
+  cursor: pointer;
+}
+.ctx-item .ctx-arrow {
+  margin-left: auto;
+  font-size: 9px;
+  opacity: 0.55;
+}
+/* 分类子菜单浮层：贴父项右侧，右缘放不下翻左侧（Workbench watch 钳位） */
+.ctx-sub {
+  position: fixed;
+  z-index: 4001;
+  min-width: 132px;
+  max-width: 220px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 5px;
+  background: var(--v2n-panel);
+  border: 1px solid var(--v2n-border);
+  border-radius: 10px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
+}
+/* 卡片按钮紧凑化：缩小内边距/图标间距，保证归档状态下四个按钮也能排在一行 */
+.task-card .el-button--small {
+  padding: 5px 6px;
+}
+.task-card .el-button--small > span {
+  margin-left: 3px;
+}
+.task-title {
+  font-weight: 600;
+  color: var(--v2n-heading);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 链接型笔记的标题可点击打开原视频；display:block 让 .task-title 的溢出省略对行内 <a> 生效 */
+a.task-title {
+  display: block;
+  color: var(--v2n-heading);
+  text-decoration: none;
+  transition: color 0.15s;
+}
+a.task-title:hover {
+  color: var(--v2n-accent);
+  text-decoration: underline;
+}
+/* ---------- 卡片视图（workbenchView=card）(2026-12-05-4 用户要求) ----------
+ * 用户口径：「和图文视图一样，标题显示两行，然后视频平台、时长、创建时间等信息在卡片底部」。
+ * 原来标题单行省略（.task-title 的 nowrap），信息行紧跟标题（不在底部）。
+ * 这里把 note-card 改成 flex 纵向：标题两行 → 弹性空隙 → 底部 meta+操作按钮贴底。 */
+.note-card {
+  display: flex;
+  flex-direction: column;
+  /* 2026-12-06：进度条改 absolute 贴卡片底边，需要卡片自身做定位锚点。
+     .task-card 已有 position:relative（拖动插入指示线用），这里显式声明一次作说明。
+     注意 .task-card 带 overflow 默认可见 → 进度条圆角需与卡片圆角一致，见 .note-progress。 */
+  position: relative;
+}
+/* 卡片视图处理中进度条（2026-12-06 用户反馈「进度条和创建内容提示会把卡片撑大」）：
+   原来用 el-progress 占一行 6px + 8px gap，加上步骤文案一行 16.5px + 8px gap = +38.5px，
+   网格 align-items:stretch 会让整行卡片一起变高。
+   改为 absolute 贴底 3px（不与内容争高度），与列表视图 .lr-progress 同口径。
+   铺在卡片 padding 内也无妨：border-radius 由卡片 overflow 裁切，这里只做自身圆角。 */
+.note-card .note-progress {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: var(--el-color-primary);
+  border-radius: 0 2px 0 3px;
+  transition: width 0.3s;
+  pointer-events: none;
+  z-index: 1;
+}
+/* 处理中的步骤文案（并入 meta 行最前）：主色前景 + 单行省略，不额外占行高。
+   限宽避免长文案把平台/时长/时间挤没；hover 由 title 给全文。 */
+.note-card .note-step {
+  color: var(--v2n-accent);
+  font-weight: 600;
+  display: inline-block;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.note-card .task-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  word-break: break-word;
+  line-height: 1.45;
+  /* 恒占两行高度：标题一行/两行的卡片等高，底部信息不会上下跳 */
+  min-height: calc(13px * 1.45 * 2 + 1px);
+  max-height: calc(13px * 1.45 * 2 + 1px);
+}
+/* 底部信息行（平台·时长·分类·难度·创建时间）：与图文视图 .gal-foot 同口径贴卡片底部。
+   它承担 margin-top:auto 吸收标题下方的空闲高度；操作行紧随其后（不再自己 auto）。 */
+.note-card .note-card-meta {
+  margin-top: auto;
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.note-card .card-actions {
+  margin-top: 0 !important;
+}
+/* 2026-12-05-5 用户口径：分组卡底部补一行空白占位，把高度补齐到与笔记卡一致
+   （笔记卡=标题两行+meta行+操作行；分组卡=标题一行+篇数行+操作行，差这一行）。
+   与 .note-card .note-card-meta 同字号/同行高，横向不可见。 */
+/* 注意：选择器必须用 .task-card.group-card（两条同级类），否则会被 .note-card 作用域规则漏掉 */
+.task-card.group-card .group-meta-spacer {
+  margin-top: auto;
+  font-size: 11.5px;
+  line-height: normal;
+  /* 实测笔记卡 127px、分组卡补一行后 124px，差 3px（笔记卡标题两行 vs 分组卡一行
+     的内部行高取整差异）——这里补足到与笔记卡一致。 */
+  min-height: 19px;
+  visibility: hidden;
+}
+.task-card.group-card .card-actions {
+  margin-top: 0 !important;
+}
+/* 2026-12-05-4：笔记卡移除「完成」行后，分组卡与笔记卡内容高度不同，靠网格自身
+   align-items:stretch 让同一行的卡等高（.task-grid 默认行为，卡本身已是 flex column，
+   动作行用内联 margin-top:auto 贴底）。不再用固定 min-height——那会反过来撑高矮卡所在行。 */
+.task-grid {
+  align-items: stretch;
+}
+/* 失败原因单行省略（2026-11-05 用户反馈）：原始报错可能是整段 JSON（LLM 429 配额等），多行会把卡片撑高一大截；
+   完整内容悬停 title 查看，重试入口在卡片按钮行 */
+.task-error {
+  color: #f56c6c;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 工作台：笔记分组（手机应用式拖拽） ---------- */
+.group-card {
+  background: linear-gradient(135deg, rgba(58, 111, 240, 0.09), rgba(58, 111, 240, 0.02)), var(--v2n-panel);
+  border: 1px dashed var(--v2n-accent);
+}
+.group-back-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  margin-bottom: 14px;
+  border: 1px dashed var(--v2n-border);
+  border-radius: 10px;
+  transition: border-color 0.15s, background 0.15s;
+}
+.group-back-bar.drop-over {
+  border-color: var(--v2n-accent);
+  background: rgba(58, 111, 240, 0.08);
+}
+.group-back-title {
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--v2n-heading);
+}
+.drag-hint {
+  position: fixed;
+  top: 68px;
+  left: 50%;
+  transform: translateX(-50%);
+  /* 精简后限宽防溢出（2026-11-18）：超长标题不再进提示条，仍兜底单行省略 */
+  max-width: calc(100vw - 32px);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(58, 111, 240, 0.92);
+  color: #fff;
+  font-size: 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  z-index: 300;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.drag-hint-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+html.dark .drag-hint {
+  background: rgba(91, 140, 255, 0.95);
+}
+/* 双击进入拖动模式后的卡片 */
+.task-card.drag-armed {
+  border-color: var(--v2n-accent);
+  box-shadow: 0 0 0 2px rgba(58, 111, 240, 0.25);
+  cursor: move;
+  touch-action: none;
+  z-index: 10;
+  position: relative;
+}
+/* 拖动中：本体保留网格占位（半透明，位置不动），fixed 克隆跟随指针 */
+.task-card.dragging {
+  opacity: 0.35;
+}
+/* 让位式拖动（2026-11-19）：被拖卡本体以隐藏形态留在序列尾（触摸流保命——触摸事件恒以 touchstart
+   元素为目标，卸载元素=后续 touch 事件派发进游离节点、document 监听收不到 → 手机端拖动半途冻结）。
+   仅 make-way 网格态隐藏；时间排序组卡拖动仍走半透明本体口径 */
+.task-grid.drag-src-gone .task-card.dragging {
+  display: none !important;
+}
+.drag-clone {
+  position: fixed;
+  margin: 0;
+  opacity: 0.96;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  z-index: 300;
+  cursor: grabbing;
+}
+/* 拖动悬停目标高亮 */
+.task-card.drop-target {
+  border-color: var(--v2n-accent);
+  box-shadow: 0 0 0 2px rgba(58, 111, 240, 0.45);
+}
+
+
+/* ---------- 工作台：分类 ---------- */
+.cat-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 4px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+}
+.cat-row:last-child {
+  border-bottom: none;
+}
+.cat-name {
+  font-weight: 600;
+}
+.el-dropdown-menu__item.is-active-cat {
+  color: var(--el-color-primary);
+  font-weight: 600;
+}
+
+/* ---------- 分组管理：文件系统式树 ---------- */
+.gm-tree {
+  max-height: 48vh;
+  overflow-y: auto;
+}
+.gm-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 4px;
+  border-bottom: 1px solid var(--el-border-color-lighter);
+  cursor: pointer; /* 点行选中作为新建子分组的父层 */
+}
+.gm-row.is-selected {
+  background: var(--el-color-primary-light-9);
+  box-shadow: inset 2px 0 0 var(--el-color-primary);
+}
+.gm-row:last-child {
+  border-bottom: none;
+}
+.gm-arrow {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  color: var(--el-text-color-secondary);
+  cursor: pointer;
+  user-select: none;
+}
+.gm-arrow .el-icon {
+  transition: transform 0.15s;
+}
+.gm-arrow.is-collapsed .el-icon {
+  transform: rotate(-90deg);
+}
+.gm-arrow.is-leaf {
+  visibility: hidden; /* 无子分组也占位，保证名称列对齐 */
+}
+.gm-icon {
+  flex: none;
+  font-size: 14px;
+}
+.gm-name {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gm-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+.gm-actions {
+  flex: none;
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+}
+.gm-actions .el-button + .el-button {
+  margin-left: 6px;
+}
+/* 新建分组第二步：勾选卡片列表 */
+.gm-pick-list {
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 6px;
+  padding: 4px 0;
+}
+.gm-pick-row {
+  padding: 0 12px;
+}
+.gm-pick-row .el-checkbox {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  height: 34px;
+  margin-right: 0;
+}
+
+/* ---------- 工作台批量管理（右键菜单进入）：底部浮动操作条 + 卡片勾选圆点 ---------- */
+/* 结构：.batch-head（全选+计数）+ .batch-actions（移动/分组/分类/解散/删除/完成） */
+.batch-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 22px;
+  transform: translateX(-50%);
+  z-index: 350;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box; /* width:calc(100vw-24px) 含 padding/border，不再被 content-box 撑破视口 */
+  min-width: 430px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 14px;
+  background: var(--v2n-panel);
+  border: 1px solid var(--v2n-border);
+  border-radius: 12px;
+  box-shadow: 0 10px 32px rgba(0, 0, 0, 0.18);
+}
+.batch-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.batch-actions {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-wrap: wrap;
+  row-gap: 6px;
+}
+/* EP 相邻按钮默认 12px margin 会叠加在 gap 上（间距不均），操作条内统一走 6px gap */
+.batch-bar .batch-actions .el-button.el-button {
+  margin-left: 0;
+}
+.batch-count {
+  font-size: 13px;
+  color: var(--v2n-text);
+  white-space: nowrap;
+}
+/* 手机端：第一行=全选+计数，第二行=操作按钮组居中（放得下一行，放不下自动换行居中） */
+@media (max-width: 768px) {
+  .batch-bar {
+    min-width: 0;
+    width: calc(100vw - 24px);
+    flex-wrap: wrap;
+    row-gap: 8px;
+    padding: 10px 12px 12px;
+    bottom: 14px;
+  }
+  .batch-head {
+    flex: 1;
+  }
+  /* flex:none 压掉基础规则的 flex:1（basis 0% 会无视 width:100% 导致两块同行各占一半） */
+  .batch-actions {
+    flex: none;
+    width: 100%;
+    justify-content: center;
+  }
+  /* 按钮收窄：6 个操作在 360px 内排一行（含分类下拉），放不下自动换行居中 */
+  .batch-actions .el-button.el-button {
+    padding: 5px 6px;
+  }
+}
+/* 桌面端：跟随内容宽度，不再依赖 430px 下限（避免中窄桌面被撑出横滚），手机端由上方媒体查询接管 */
+@media (min-width: 769px) {
+  .batch-bar {
+    min-width: 0;
+    width: max-content;
+  }
+}
+/* 批量模式网格底部让位：固定操作条不遮住最后一张卡（手机端条更高，让位更多） */
+.task-grid.batch-space {
+  padding-bottom: 118px;
+}
+@media (max-width: 768px) {
+  .task-grid.batch-space {
+    padding-bottom: 156px;
+  }
+}
+.task-card.batch-on {
+  border-color: var(--v2n-accent);
+  box-shadow: 0 0 0 2px rgba(58, 111, 240, 0.35);
+}
+.batch-check {
+  flex: none;
+  align-self: center;
+  width: 18px;
+  height: 18px;
+  border: 1.5px solid var(--v2n-border);
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.batch-check.on {
+  background: var(--v2n-accent, #3b82f6);
+  border-color: var(--v2n-accent, #3b82f6);
+}
+
+/* ---------- 移动到…目标树（单卡/批量共用） ---------- */
+.mv-tree {
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  padding: 4px;
+}
+.mv-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.mv-row:hover {
+  background: var(--el-fill-color-light);
+}
+.mv-row.is-selected {
+  background: var(--el-color-primary-light-9);
+  color: var(--el-color-primary);
+  box-shadow: inset 2px 0 0 var(--el-color-primary);
+}
+.mv-row.is-disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.mv-icon {
+  flex: none;
+  font-size: 14px;
+}
+.mv-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.mv-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+.mv-cur {
+  flex: none;
+  font-size: 11px;
+  color: var(--el-color-primary);
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding: 0 4px;
+  line-height: 16px;
+}
+.gm-pick-row .el-checkbox__label {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+.gm-pick-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------- 手机端适配（≤768px） ---------- */
+@media (max-width: 768px) {
+  body {
+    /* 禁双击缩放保证点击响应；捏合缩放不受影响 */
+    touch-action: manipulation;
+  }
+  .topbar {
+    gap: 8px;
+    padding: 0 12px;
+  }
+  .topbar .muted {
+    display: none; /* 副标题在窄屏隐藏，避免挤压竖排 */
+  }
+  /* 2026-12-08：频道名在手机端优先保障「一行放得下 + 右侧图标不被挤走」。
+     390px 视口实测：返回(56) + 名称(34vw≈133) + 平台(22vw≈86) + 历史(32) + 订阅(32) + 账号 ≈ 已满，
+     账号名 32vw(125) 会把名称挤成「疯狂…」只有两个字。频道模式这里没有歧义（账号下拉只是入口），
+     故账号名收紧到 12vw、频道名给到 38vw、平台 20vw，保证名称可读到 4~5 字。 */
+  .topbar .brand.chan-brand {
+    max-width: 38vw;
+  }
+  .topbar .chan-plat {
+    max-width: 20vw;
+  }
+  /* 观看历史按钮窄屏收纯图标（防顶栏溢出，2026-11-13） */
+  .topbar .hist-btn span {
+    display: none;
+  }
+  /* 长邮箱/昵称截断，防止顶栏溢出（用户菜单仍有完整入口） */
+  .topbar .el-dropdown {
+    min-width: 0;
+    overflow: hidden;
+  }
+  .topbar .el-dropdown > span {
+    display: inline-flex;
+    align-items: center;
+    max-width: 32vw;
+    overflow: hidden;
+  }
+  /* 频道模式（顶栏多了创作者名 + 平台标签）账号名收紧：32vw 会把创作者名挤到只剩 2 字。
+     用 .topbar-channel 显式类（不用 :has，避免旧内核不支持）。 */
+  /* 频道模式：账号名整段隐藏，只留用户图标（2026-12-08 用户要求）。
+     原因：390px 顶栏里「返回 78 + 创作者名 ≤148 + 平台 ≤62 + 账号」几乎占满，
+     账号名再压也只剩 3~4 个字符（实测显示成「AskS」还被硬裁），价值极低；
+     而创作者名是本页的核心信息，宽度应该优先给它。
+     账号下拉本身仍在（点图标可展开笔记/生词/设置等入口），只丢「显示名字」这一层。 */
+  .topbar.topbar-channel .acct-name {
+    display: none;
+  }
+  .topbar .acct-name {
+    max-width: 16vw;
+  }
+  .topbar.topbar-channel .el-dropdown > span {
+    max-width: none;
+  }
+  /* 省下来的宽度还给创作者名与平台标签 */
+  .topbar.topbar-channel .brand.chan-brand {
+    max-width: 44vw;
+  }
+  .topbar.topbar-channel .chan-plat {
+    max-width: 20vw;
+  }
+
+  .topbar .el-dropdown .el-icon {
+    flex: none;
+  }
+  .page {
+    padding: 12px;
+  }
+  .panel {
+    padding: 14px;
+  }
+  .create-row {
+    flex-wrap: wrap;
+  }
+  .create-row .el-input {
+    width: 100%;
+  }
+  .create-row .el-select {
+    width: 100% !important; /* 模板选择器内联 168px，窄屏改为整行 */
+  }
+  .create-row .el-button {
+    flex: 1;
+  }
+  /* 筛选栏窄屏重排（#20② 2026-11-17 用户截图反馈「五行错落松散」改紧凑三行）：
+     行1=难度筛选+状态(含平台)+分类 三等分一行 → 行2=搜索框独占全宽 → 行3=排序+批量报价(+分组/分类管理)+计数。
+     3×116px 在 375px 下放不下一行，改等分；order 调序 */
+  .filter-bar > .el-select,
+  .filter-bar > .el-dropdown,
+  .filter-bar > button.filter-btn {
+    order: 1;
+    width: calc((100% - 16px) / 3) !important; /* 覆盖内联 116px；等分扣除两个 8px gap */
+  }
+  .filter-bar > button.filter-btn {
+    justify-content: center;
+  }
+  .filter-bar > .el-dropdown .wb-filter-trigger {
+    width: 100%;
+    max-width: none;
+  }
+  .filter-bar > .el-select.wb-sort-select {
+    order: 3;
+    width: 116px !important; /* 排序下拉归第三行（与批量报价/计数一行），不参与首行等分 */
+  }
+  .filter-bar > .el-input {
+    order: 2;
+    flex: 1 1 100%;
+    width: auto !important; /* 覆盖内联的固定 220px */
+  }
+  .filter-bar > .el-button {
+    order: 3;
+  }
+  .filter-bar > span {
+    order: 5; /* 2026-11-18：计数与视图切换同行（normal 第四行=[切换 计数]） */
+  }
+  .filter-bar > div {
+    order: 4; /* flex:1 占位 div 排最后，避免无 order 默认插队到最前 */
+  }
+  .auth-card {
+    width: min(400px, 92vw);
+  }
+  /* Element 弹窗兜底：固定像素宽度在窄屏溢出。全屏态（DialogMaxBtn/句笔记/AI 讲解 :fullscreen → .is-fullscreen，
+     width:100%）不参与兜底，否则最大化会被压回 92vw */
+  .el-dialog:not(.is-fullscreen) {
+    width: 92vw !important;
+    max-width: 92vw;
+    /* 手机竖屏顶部 15vh 默认空隙太浪费，压缩到 6vh */
+    margin-top: 6vh;
+  }
+  .el-message-box {
+    width: 92vw;
+    max-width: 92vw;
+  }
+  /* iOS Safari：输入框字号 <16px 聚焦时会自动放大页面造成跳动，窄屏统一提到 16px */
+  .el-input__inner,
+  .el-textarea__inner {
+    font-size: 16px;
+  }
+  /* 拖动模式提示条：手机端收紧为单行小胶囊（2026-11-19 用户反馈真机爆成大方块——换行规则+系统字体
+     缩放叠加把胶囊撑高；改单内容单行+宽高双钳制，max-height 兼防 Chrome 文本自动放大） */
+  .drag-hint {
+    top: 64px;
+    max-width: calc(100vw - 88px);
+    max-height: 44px;
+    padding: 5px 12px;
+    white-space: nowrap;
+  }
+  .drag-hint-drop {
+    max-width: calc(100vw - 112px);
+  }
+  /* 组页返回条：拖动提示文案手机端省略（拖动中另有顶部提示条），标题超长截断 */
+  .group-back-bar {
+    gap: 8px;
+    padding: 8px 10px;
+  }
+  .group-back-bar .muted {
+    display: none;
+  }
+  .group-back-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* 分组管理树：窄屏隐藏计数，给名称和按钮让位 */
+  .gm-count {
+    display: none;
+  }
+  .gm-actions .el-button {
+    padding: 8px 6px; /* text 按钮默认左右 15px 太宽，挤厓名称列 */
+  }
+  /* 卡片操作区（打开笔记/分类/归档/删除）：EP 相邻按钮默认 margin-left:12px 叠加容器的 gap 6px，
+     真机系统字体略宽时「取消归档」多出的两字宽就会把「删除」挤到第二行（2026-11-04 真机反馈）——
+     统一压掉 margin 走 gap、收窄按钮水平内边距与间距，保证四个按钮单行放下且留有余量
+     （桌面保持 gap 6px + EP 默认 margin 的视觉分隔） */
+  .card-actions {
+    gap: 4px;
+    row-gap: 6px;
+  }
+  .card-actions .el-button + .el-button,
+  .card-actions .el-dropdown + .el-button {
+    margin-left: 0;
+  }
+  .card-actions .el-button {
+    padding: 5px 7px; /* EP small 默认 5px 11px */
+  }
+  .desktop-only {
+    display: none !important;
+  }
+}
+
+/* ---------- 手机端（竖屏窄屏或横屏矮视口）：隐藏页级滚动条（最外侧那条），滚动功能保留 ----------
+   工作台/设置页本就有 hide-scrollbar；笔记/生词页 .page-scroll 与播放器竖屏堆叠 .player-layout 补齐；
+   弹窗与内部列表（虚拟滚动/抽屉/词汇表）的滚动条是功能性线索，不在此列 */
+@media (max-width: 768px), (orientation: landscape) and (max-height: 500px) {
+  html,
+  body,
+  .page-scroll,
+  .player-layout {
+    scrollbar-width: none; /* Firefox */
+  }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  .page-scroll::-webkit-scrollbar,
+  .player-layout::-webkit-scrollbar {
+    display: none; /* Chrome / Safari / Edge */
+  }
+}
+
+/* ---------- 手机端横向防轻移：真机 WebView 上细微超宽（字体自动放大/取整误差）会让整页左右可拖 ----------
+   禁字体自动放大（text-size-adjust）+ 手机端横向溢出一律裁剪（hidden 兜底→clip 不产生横向滚动区） */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+@media (max-width: 768px), (orientation: landscape) and (max-height: 500px) {
+  html,
+  body,
+  .page-scroll,
+  .player-layout {
+    overflow-x: hidden; /* 只用 hidden：clip 在部分 Android WebView 上有整页白闪的合成副作用 */
+    -webkit-tap-highlight-color: transparent; /* 点按高亮白膜（WebView 默认半透明白块） */
+  }
+}
+
+/* ---------- 手机横屏（横向且高度 ≤500px）：宽度过桌面断点但垂直空间极窄，全局做纵向压缩 ----------
+   iPad 等平板横屏（高≥768）不命中，继续走桌面布局；页面级布局（如播放器分栏/堆叠）由各自文件处理 */
+@media (orientation: landscape) and (max-height: 500px) {
+  .topbar,
+  .player-topbar {
+    height: 42px !important; /* 各页 scoped 定义 52/56px，需 !important 才能覆盖 */
+    padding: 0 12px;
+  }
+  .page {
+    padding: 8px 12px !important;
+  }
+  .panel {
+    padding: 10px 12px;
+  }
+  /* 弹窗在矮视口内限高滚动，避免头部/底部被顶出屏幕（body 限高=92vh 减去头部+底部约 120px，
+     否则长内容时 footer 被 92vh max-height 裁出弹窗——批量下载展开「下载设置」面板实测触发） */
+  .el-dialog:not(.is-fullscreen) {
+    margin-top: 3vh;
+    max-height: 92vh;
+  }
+  .el-dialog:not(.is-fullscreen) .el-dialog__body {
+    max-height: calc(92vh - 120px);
+    overflow-y: auto;
+  }
+  .desktop-only {
+    display: none !important; /* 手机横屏同样不该出现桌面专属按钮（重置布局/同步滚动等） */
+  }
+}
+
+/* ---------- 设置页：使用指南 ---------- */
+.guide-list {
+  margin: 0;
+  padding-left: 20px;
+}
+.guide-list li {
+  margin: 4px 0;
+}
+
+/* 学习模式对话框与提示：置于全屏/网页全屏视频面板（z-index 3000）之上，
+   否则句笔记/AI 讲解对话框被面板盖住（看起来"点了没反应"，遮罩还挡住整页） */
+.el-overlay:has(.sent-note-dialog),
+.el-overlay:has(.explain-dialog),
+.el-overlay:has(.export-pdf-dialog) {
+  z-index: 5000 !important;
+}
+/* 头部右上角「全屏 + 关闭」两个按钮：标题给按钮让位（默认只给关闭 ✕ 留 32px） */
+.sent-note-dialog .el-dialog__header.show-close,
+.explain-dialog .el-dialog__header.show-close {
+  padding-right: 84px;
+}
+/* 句子笔记「全网页」模式（el-dialog :fullscreen）：对话框已铺满整屏，正文/预览再撑满剩余高度
+   （.sn-quote 与切换条固定在上方、底部按钮条固定在下沿，笔记内容区自己滚动） */
+.sent-note-dialog.is-fullscreen {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.sent-note-dialog.is-fullscreen .el-dialog__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sent-note-dialog.is-fullscreen .sn-preview {
+  flex: 1;
+  max-height: none;
+}
+.sent-note-dialog.is-fullscreen .el-textarea {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.sent-note-dialog.is-fullscreen .el-textarea__inner {
+  flex: 1;
+  resize: none;
+}
+/* AI 讲解「全屏」模式：句列表 / 问答区撑满剩余高度（各自内滚动），底部按钮条固定在下沿 */
+.explain-dialog.is-fullscreen {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.explain-dialog.is-fullscreen .el-dialog__body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.explain-dialog.is-fullscreen .ex-sel-list,
+.explain-dialog.is-fullscreen .ex-body {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+}
+.el-message {
+  z-index: 6000 !important;
+}
+
+/* el-alert 内容列可收缩 + 长 token 兜底断行（2026-11-27）：
+   供应商连通性测试失败会把整段 JSON 报错塞进 description，EP 2.9.1 的 .el-alert__content
+   默认 flex-grow:0/min-width:auto → 宽度被报错里 ~85 字符不可断 token（request id 直连串尾）撑到
+   min-content，超出 .el-alert（width:100% + overflow:hidden）右侧被裁 → 提示显示不全。
+   flex:1+min-width:0 让内容列吃满可用宽；anywhere 兜底断行（close-btn 是 absolute，不受影响）。 */
+.el-alert__content {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.el-alert__description {
+  overflow-wrap: anywhere;
+}
+
+/* UI 文字禁选 + 内容板块局部全选（2026-11-28 用户需求）：
+   工作台/播放器 UI 文字（标题/按钮/工具行/徽标等）不可被鼠标拖选（防误划高亮，截图反馈）；
+   播放器文稿/总结等内容板块标 [data-select-scope] 恢复可选；Ctrl+A 由
+   composables/useScopedSelectAll.ts 按光标所在板块局部全选（输入控件内原生全选不受影响）。
+   弹窗（el-dialog/ElMessageBox Teleport 到 body）不在此树内 → 可选不受影响。 */
+.v2n-no-select,
+.v2n-no-select * {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.v2n-no-select input,
+.v2n-no-select textarea,
+.v2n-no-select [contenteditable],
+.v2n-no-select [data-select-scope],
+.v2n-no-select [data-select-scope] * {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+
+/* ---------- 工作台状态+平台双区筛选下拉（触发器在页内，菜单 Teleport 到 body → 样式须全局） ----------
+   触发器直接复用 el-select 的 DOM 结构与类名（2026-11-19 用户反馈：button≠div）：
+   视觉样式全走 EP 的 .el-select__wrapper/.el-select__selection/.el-select__caret（天然同源随主题走），
+   展开态=EP 的 is-focused 聚焦环；本块只留 视图差异项：定宽 116 与裁剪/箭头旋转 */
+.wb-filter-trigger {
+  width: 116px; /* 与分类/排序下拉对齐 */
+}
+.wb-filter-trigger:focus-visible {
+  box-shadow: 0 0 0 1px var(--el-color-primary) inset; /* 键盘 Tab 聚焦可见性（div 不如 button 有 UA 焦点样式） */
+}
+.wb-filter-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-filter-arrow {
+  transition: transform var(--el-transition-duration, 0.2s);
+}
+.wb-filter-arrow.open {
+  transform: rotate(180deg);
+}
+.wb-filter-menu {
+  min-width: 116px; /* 与触发器同宽观感（内容可撑宽） */
+  padding: 5px 0; /* 水平内边距为 0：选中项高亮条左右铺满菜单（与 el-select 菜单一致），文字边距由菜单项自带 */
+}
+.wb-filter-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0 12px;
+  border: none;
+  border-radius: 5px;
+  background: none;
+  color: var(--el-text-color-regular);
+  font-size: 13.5px;
+  line-height: 30px;
+  text-align: left;
+  cursor: pointer;
+}
+.wb-filter-item:hover {
+  background: var(--el-fill-color-light);
+}
+/* 键盘导航高亮（2026-11-19）：与 hover 同款底色，el-select 口径=展开即高亮当前值 */
+.wb-filter-item.kbd-active {
+  background: var(--el-fill-color-light);
+}
+.wb-filter-item.active {
+  color: var(--el-color-primary);
+  font-weight: 600;
+  background: var(--el-color-primary-light-9);
+}
+/* 平台多选样式 2026-12-14 随功能迁入 LevelFilterPop 的 scoped 样式（原状态下拉侧边面板样式已删） */
+
+/* ---------- #22②（2026-11-17）弹窗拖边调尺寸：自定尺寸生效中的正文撑满（useDialogResize 配套） ---------- */
+.el-dialog.v2n-dlg-sized {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.el-dialog.v2n-dlg-sized .el-dialog__body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.el-dialog.v2n-dlg-sized .el-dialog__footer {
+  flex-shrink: 0;
+}
+/* 弹窗被拉高后内容区放开原 max-height 钳制（如句笔记预览 280px），跟随高度撑满 */
+.el-dialog.v2n-dlg-sized .sn-preview {
+  max-height: none;
+}
+/* #51 封面失败：用 class 隐藏（不用内联 display:none，避免锁死后续重试） */
+.gal-card .gal-cover img.gal-img-failed {
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---------- 频道模式：回填的历史视频区块（2026-12-05-18 从 /channel/:id 迁入 Workbench） ----------
+ * 工作台频道模式下，任务网格下方列出该订阅「回填」拉到的历史投稿（不是任务），
+ * 点「生成」才创建任务 → 出现在上方网格。视觉与原频道页 .bl-* 一致。 */
+.wb-backlog {
+  margin-top: 22px;
+  margin-bottom: 22px;
+}
+.wb-backlog-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+.wb-backlog-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--v2n-text);
+}
+.wb-backlog-hint {
+  font-size: 12px;
+}
+.wb-backlog-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wb-backlog-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: var(--v2n-panel, #fff);
+  border: 1px solid var(--v2n-border, #e6e8ee);
+  border-radius: 10px;
+}
+/* 回填批量态（2026-12-08）：选中行高亮同任务卡；批量时行可点勾选 + 手型光标 */
+.wb-backlog-row.batch-on {
+  border-color: var(--v2n-accent);
+  box-shadow: 0 0 0 2px rgba(58, 111, 240, 0.35);
+}
+.wb-backlog.bl-batch-space .wb-backlog-row {
+  cursor: pointer;
+}
+/* 回填批量条让位：固定条不遮住最后一行（比任务卡批量条矮，让位少一点） */
+.wb-backlog.bl-batch-space {
+  padding-bottom: 84px;
+}
+@media (max-width: 768px) {
+  .wb-backlog.bl-batch-space {
+    padding-bottom: 118px;
+  }
+}
+.wb-bl-cover {
+  width: 88px;
+  height: 50px;
+  flex: none;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0b0d12;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #4a5160;
+}
+.wb-bl-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.wb-bl-main {
+  flex: 1;
+  min-width: 0;
+}
+.wb-bl-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v2n-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 回填历史视频的标题做成外链（2026-12-06 用户需求「点击视频标题跳转到原视频」）：
+   与订阅页 .fv-title-link 同一口径——block 让 text-overflow 在 <a> 上生效；
+   保持正文色、hover 才变主色 + 下划线；:link/:visited 显式声明防「点过变紫」。
+   注：这份在 main.css 而非 scoped（.wb-bl-* 一族本来就在全局，主色/全局样式集中处）。 */
+.wb-bl-name-link {
+  display: block;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.wb-bl-name-link:link,
+.wb-bl-name-link:visited {
+  color: var(--v2n-text);
+}
+.wb-bl-name-link:hover {
+  color: var(--v2n-accent);
+  text-decoration: underline;
+}
+.wb-bl-meta {
+  margin-top: 3px;
+  font-size: 11.5px;
+  color: var(--v2n-text-dim, #889);
+  display: flex;
+  gap: 6px;
+}
+.wb-bl-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+@media (max-width: 768px) {
+  .wb-backlog-row {
+    flex-wrap: wrap;
+  }
+  .wb-bl-cover {
+    width: 72px;
+    height: 41px;
+  }
+  .wb-bl-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+  /* 2026-12-08：窄屏不显示长提示——它会把「批量管理」按钮挤到下一行（实测按钮落到 hint 之后、
+     首屏看不见）。手机端空间留给标题+按钮同行，入口才找得到。 */
+  .wb-backlog-hint {
+    display: none;
+  }
+  .wb-backlog-head .el-button {
+    margin-left: auto;
+  }
+}

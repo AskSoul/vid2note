@@ -1,0 +1,26 @@
+# build artifacts
+vid2note-server/target/
+vid2note-web/dist/
+vid2note-web/node_modules/
+
+# runtime data
+data/
+.env
+.env.*
+!.env.example
+
+# local TLS certs
+deploy/nginx/certs/
+*.pem
+*.key
+
+# ide / os
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# python
+__pycache__/
+*.pyc

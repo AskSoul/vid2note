@@ -1,0 +1,132 @@
+# Vid2Note 一键部署（单用户自托管）
+# 使用：cp .env.example .env && 填好必填项 && docker compose up -d --build
+
+services:
+  mysql:
+    image: mysql:8.0
+    # Docker Desktop 重启/异常退出后自动拉起，避免整站静默下线（unless-stopped=手动 stop 的不拉）
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请在 .env 中设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: vid2note
+      MYSQL_USER: vid2note
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请在 .env 中设置 MYSQL_PASSWORD}
+      TZ: Asia/Shanghai
+    # 默认不向宿主机暴露 MySQL 端口（避免与同机其他实例冲突）；需要本机工具连接时取消注释
+    # ports:
+    #   - "127.0.0.1:3307:3306"
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./deploy/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  # 内置 Redis（开源版默认自带，无需宿主机另装）
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+
+  asr-sidecar:
+    image: ${V2N_IMAGE_PREFIX:-ghcr.io/asksoul/vid2note}-asr:${V2N_IMAGE_TAG:-latest}
+    build: ./asr-sidecar
+    restart: unless-stopped
+    environment:
+      ASR_DEVICE: ${ASR_DEVICE:-cpu}   # GPU 形态：cuda + nvidia runtime（compose deploy.gpus）
+      TZ: Asia/Shanghai
+    volumes:
+      - app-data:/data                  # 与 server 共享文件卷（audioPath 直传）
+      - asr-models:/models              # Paraformer 模型缓存（约 1GB，首次启动自动下载）
+    expose:
+      - "8800"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8800/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 120s
+
+  # —— YouTube PO Token 提供器（bgutil）：yt-dlp 免 Cookie 过 BotGuard 风控 ——
+  # BotGuard 挑战需访问 YouTube，经宿主机代理出网；仅 compose 内网可达（不映射宿主机端口）
+  bgutil-provider:
+    image: docker.1ms.run/brainicism/bgutil-ytdlp-pot-provider:latest
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Shanghai
+      HTTP_PROXY: ${VID2NOTE_YTDLP_PROXY:-}
+      HTTPS_PROXY: ${VID2NOTE_YTDLP_PROXY:-}
+      NO_PROXY: localhost,127.0.0.1
+    expose:
+      - "4416"
+
+  server:
+    image: ${V2N_IMAGE_PREFIX:-ghcr.io/asksoul/vid2note}-server:${V2N_IMAGE_TAG:-latest}
+    build: ./vid2note-server
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      bgutil-provider:
+        condition: service_started
+    environment:
+      TZ: Asia/Shanghai
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/vid2note?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai&characterEncoding=utf8&useUnicode=true
+      SPRING_DATASOURCE_USERNAME: vid2note
+      SPRING_DATASOURCE_PASSWORD: ${MYSQL_PASSWORD:?请在 .env 中设置 MYSQL_PASSWORD}
+      # 内置 Redis（compose 网络内主机名 redis）
+      SPRING_DATA_REDIS_HOST: redis
+      VID2NOTE_MASTER_KEY: ${VID2NOTE_MASTER_KEY:?请在 .env 中设置 VID2NOTE_MASTER_KEY}
+      VID2NOTE_JWT_SECRET: ${VID2NOTE_JWT_SECRET:?请在 .env 中设置 VID2NOTE_JWT_SECRET}
+      VID2NOTE_FILE_ROOT: /data/files
+      VID2NOTE_CALLBACK_BASE_URL: http://server:8080
+      VID2NOTE_INTERNAL_TOKEN: ${VID2NOTE_INTERNAL_TOKEN:?请在 .env 中设置 VID2NOTE_INTERNAL_TOKEN}
+      # 可选：AI 助手豁免邮箱（逗号分隔）。留空=不豁免任何人
+      VID2NOTE_AI_EXEMPT_EMAILS: ${VID2NOTE_AI_EXEMPT_EMAILS:-}
+      VID2NOTE_ASR_SIDECAR_URL: http://asr-sidecar:8800
+      VID2NOTE_LLM_READTIMEOUT: 300s   # 长分段摘要在慢模型上可能超过默认 120s
+      # YouTube 等被墙平台走宿主机代理（如 http://host.docker.internal:7890）；留空则直连
+      VID2NOTE_YTDLP_PROXY: ${VID2NOTE_YTDLP_PROXY:-}
+      VID2NOTE_YTDLP_POT_URL: http://bgutil-provider:4416
+      VID2NOTE_CORS_ORIGINS: ${VID2NOTE_CORS_ORIGINS:-}
+    volumes:
+      - app-data:/data
+      # 可选：本地媒体库引用宿主机目录（按需改为你的视频目录；Linux/Mac 改成 /path:/mnt/d）
+      # - type: bind
+      #   source: 'D:\'
+      #   target: /mnt/d
+      #   read_only: true
+    expose:
+      - "8080"
+
+  nginx:
+    image: ${V2N_IMAGE_PREFIX:-ghcr.io/asksoul/vid2note}-web:${V2N_IMAGE_TAG:-latest}
+    build: ./vid2note-web
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      # 默认只绑本机回环：开源版无登录鉴权，不要直接暴露到公网。
+      # 手机/平板局域网访问时，取消下面 0.0.0.0 那行注释（防火墙需放行端口）。
+      - "127.0.0.1:${HTTP_PORT:-8080}:80"
+      # - "0.0.0.0:${HTTP_LAN_PORT:-8801}:80"
+    volumes:
+      # 用仓库里的 HTTP-only 配置覆盖镜像内配置（公开版不含自签证书，避免 nginx 加载证书失败）
+      - ./vid2note-web/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+
+volumes:
+  mysql-data:
+  redis-data:
+  app-data:
+  asr-models:

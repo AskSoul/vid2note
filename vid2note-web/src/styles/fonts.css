@@ -1,0 +1,26 @@
+/* ==========================================================================
+   中文字体 v2（2026-11-16 换肤第一批）——回退锚点文件（main.css 顶部一行 @import）
+   --------------------------------------------------------------------------
+   MiSans 自托管切片：misans npm 包（小米官方字体，Apache-2.0 可商用，子集化
+   woff2 + unicode-range 按需加载——浏览器只下载页面用到的字形切片，不进主包）；
+   font-display: swap（切片未就绪前先显示回退字体，不白屏）。
+   用 MiSans VF 可变字体（weight 150~700 一份切片覆盖全字重，56 切片）而非
+   Regular/Medium/Bold 三套静态切片（168 切片；同页多字重还会按字重重复下载同
+   一切片）——@font-face 规则与字体文件都省 2/3，CSS 增量最小。family 名
+   "MiSans VF"（font.css 栈与 main.css:38 栈一致引用）。
+   降级预案：删除本文件+main.css 顶部 import 行即回到纯系统字体栈（栈本身在
+   main.css:38，'MiSans VF' 排在 Latin 系统字体之后 CJK 系统字体之前——Latin 仍
+   由系统字体渲染，规避弯引号 U+2019 全角坑，MiSans 只接管 CJK 字形）。
+   ========================================================================== */
+@import 'misans/lib/Normal/MiSansVF.min.css';
+
+:root {
+  /* EP 组件字体跟随（镜像 main.css body 栈——EP 组件显式引用 --el-font-family） */
+  --el-font-family: -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'MiSans VF', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
+
+/* 数字统一等宽数字（时长/时间戳/计数对齐，全局继承） */
+body {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}

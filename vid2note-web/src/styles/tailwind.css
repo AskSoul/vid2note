@@ -1,0 +1,49 @@
+/* ==========================================================================
+   Tailwind v4 构建层接入（2026-11-16 换肤第一批）——回退锚点文件
+   （main.css 顶部一行 @import + vite.config.ts 插件一行 + devDependency）
+   --------------------------------------------------------------------------
+   禁用 preflight：只引 theme + utilities 两层，不做全局 reset（防冲击 EP 与既有样式）；
+   @theme 与 theme-v2.css 设计 tokens 同源映射（值一一对应，防双份漂移）。
+   本批零重构零使用——utilities 按需生成，未使用的类不产生 CSS；后续逐屏改造增量使用。
+   注意：EP 样式为无 layer 的普通规则，按 CSS cascade 规则压过 layer 内的 utilities——
+   这是本批的安全方向（Tailwind 永远盖不动 EP）；未来要 utilities 优先需再评估。
+   ========================================================================== */
+@layer theme, base, components, utilities;
+@import 'tailwindcss/theme.css' layer(theme);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@theme {
+  /* 品牌蓝阶（= theme-v2.css --v2n-brand-*，供 bg-brand-500 / text-brand-600 等类） */
+  --color-brand-50: #eff3ff;
+  --color-brand-100: #dfe7fe;
+  --color-brand-200: #c5d4fd;
+  --color-brand-300: #9db8fb;
+  --color-brand-400: #6e92f8;
+  --color-brand-500: #3a6ff0;
+  --color-brand-600: #2f5bdb;
+  --color-brand-700: #2749b4;
+  --color-brand-800: #223d92;
+  --color-brand-900: #1e3473;
+
+  /* 中性色阶（= theme-v2.css --v2n-neutral-*） */
+  --color-ink-25: #f7f8fc;
+  --color-ink-50: #f0f2f9;
+  --color-ink-100: #e7eaf4;
+  --color-ink-150: #dde1ee;
+  --color-ink-200: #d2d8e7;
+  --color-ink-300: #b3bad1;
+  --color-ink-400: #959dbb;
+  --color-ink-500: #79809e;
+  --color-ink-600: #5e6480;
+  --color-ink-700: #4a5068;
+  --color-ink-800: #363c52;
+  --color-ink-900: #262b3d;
+
+  /* 圆角三级（= --v2n-radius-*） */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+
+  /* 字体栈（= main.css body 栈，MiSans 位于 Latin 系统字体后） */
+  --font-sans: -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'MiSans', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+}
