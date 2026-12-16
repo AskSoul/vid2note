@@ -21,7 +21,7 @@ pip install -r requirements.txt
 ASR_DEVICE=cpu uvicorn app:app --host 0.0.0.0 --port 8800
 ```
 
-- 启动时预加载模型（首次自动下载 Paraformer 到本地缓存，约 1GB，之后离线可用）
+- 启动时预加载模型（首次自动下载 Paraformer + 标点等模型到本地缓存，约 2GB，之后离线可用）
 - `ASR_DEVICE=cuda` 可用 GPU；并发=1（模型内存占用大），超出请求自动排队
 - 依赖系统 ffmpeg/ffprobe
 

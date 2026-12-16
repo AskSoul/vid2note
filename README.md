@@ -42,7 +42,7 @@ cd vid2note
 
 > `.env` 是这台机器的实例密钥，**请勿删除**；迁移/备份时与数据卷一起备份。已有数据卷但 `.env` 丢失时脚本会拒绝启动，避免新密码连不上旧数据库。
 
-首次启动 ASR Sidecar 会自动下载 Paraformer 模型（约 1GB，之后离线可用）。打开后按页面引导配置大模型（LLM）与语音识别（ASR）即可创建第一个任务。支持火山方舟、DeepSeek、通义千问、智谱、Kimi、硅基流动、OpenAI、OpenRouter、Ollama 或任意 OpenAI 兼容接口。
+首次启动 ASR Sidecar 会自动下载 Paraformer 等模型（约 2GB，之后离线可用）。打开后按页面引导配置大模型（LLM）与语音识别（ASR）即可创建第一个任务。支持火山方舟、DeepSeek、通义千问、智谱、Kimi、硅基流动、OpenAI、OpenRouter、Ollama 或任意 OpenAI 兼容接口。
 
 ### 预构建镜像
 
@@ -91,7 +91,7 @@ docker compose up -d --build
 
 不想安装 Docker？从 GitHub Releases 下载 `vid2note-portable-win64-v*.zip`，解压到任意目录后双击 `启动 Vid2Note.bat`，浏览器会自动打开 `http://localhost:8080`。无需安装 Java / MySQL / Redis / Python，数据全部保存在解压目录 `data/`（SQLite 数据库、任务文件、日志、密钥），整个文件夹可复制迁移。
 
-- 基础包**不含本地 ASR**：可使用云端 ASR，或在「设置 → 语音识别」下载安装「本地语音识别（FunASR 扩展包）」（对应 Releases 资产 `vid2note-asr-extension-win64-v*.zip`；也可手动下载 zip 后从文件安装）。扩展包约 340MB，模型首次启动自动下载约 1GB，之后离线可用。
+- 基础包**不含本地 ASR**：可使用云端 ASR，或在「设置 → 语音识别」下载安装「本地语音识别（FunASR 扩展包）」（对应 Releases 资产 `vid2note-asr-extension-win64-v*.zip`；也可手动下载 zip 后从文件安装）。扩展包约 340MB，模型首次启动自动下载约 2GB，之后离线可用。
 - 支持 Windows 10/11 x64，仅本机访问；停止服务双击 `停止 Vid2Note.bat`。
 - 同机可与 Docker 版并存：8080 被占用时自动换端口，本地 ASR 服务端口也会自动避让；未签名的启动脚本首次运行可能触发 SmartScreen/杀软提示，请仅从官方 Releases 下载。
 - 便携版源码与启动脚本位于仓库 `portable/` 目录。

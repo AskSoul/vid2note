@@ -251,7 +251,7 @@ $env:LOGGING_FILE_NAME = $AppLog
 $env:LOGGING_LOGBACK_ROLLINGPOLICY_MAX_FILE_SIZE = '10MB'
 $env:LOGGING_LOGBACK_ROLLINGPOLICY_MAX_HISTORY = '5'
 
-$argsLine = "-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Djava.awt.headless=true -jar `"$Jar`""
+$argsLine = "-Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8 -Djava.awt.headless=true -Djavax.net.ssl.trustStore=NONE -Djavax.net.ssl.trustStoreType=Windows-ROOT -jar `"$Jar`""
 $proc = $null
 try {
   $proc = Start-Process -FilePath $Jre -ArgumentList $argsLine -WorkingDirectory $Root `

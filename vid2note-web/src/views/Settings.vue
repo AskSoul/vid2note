@@ -2441,7 +2441,7 @@ onBeforeUnmount(() => {
               <div class="asr-ext-progress">
                 <el-progress :percentage="asrExtUploadPct" :stroke-width="8" />
               </div>
-              <div class="asr-ext-meta">正在上传本地扩展包… {{ asrExtUploadPct }}%（约 0.5~1GB，请保持页面打开）</div>
+              <div class="asr-ext-meta">正在上传本地扩展包… {{ asrExtUploadPct }}%（约 340MB，请保持页面打开）</div>
             </template>
             <template v-else-if="asrExtBusy">
               <div class="asr-ext-progress">
@@ -2467,7 +2467,7 @@ onBeforeUnmount(() => {
                   本地服务运行中，模型加载中…
                 </template>
                 <template v-else-if="asrExt?.sidecarAlive">
-                  本地服务启动中（首次启动会自动下载模型约 1GB，请耐心等待）…
+                  本地服务启动中（首次启动会自动下载模型约 2GB，请耐心等待 5~10 分钟）…
                 </template>
                 <template v-else>
                   本地服务未运行{{ asrExt?.sidecarError ? '：' + asrExt.sidecarError : '' }}
@@ -2480,7 +2480,7 @@ onBeforeUnmount(() => {
             <template v-else>
               <div class="asr-ext-desc">
                 便携版基础包不含本地 FunASR。安装扩展包后无需云端 ASR Key 也能离线转写：
-                扩展包约 0.5~1GB，模型首次启动自动下载约 1GB（需联网，之后离线可用）。
+                扩展包约 340MB，模型首次启动自动下载约 2GB（Paraformer + 标点模型，需联网；之后离线可用）。
               </div>
               <el-alert
                 v-if="asrExt?.state === 'FAILED'"

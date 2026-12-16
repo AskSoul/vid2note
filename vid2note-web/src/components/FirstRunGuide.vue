@@ -29,7 +29,7 @@ const asrHint = computed(() => {
   if (!s || !s.available) return '本地 Sidecar 未就绪；使用云端 ASR 不受影响'
   if (s.stub) return '当前为联调桩模式'
   if (s.modelLoaded) return `本地模型已就绪（${s.device || 'cpu'}）`
-  return '本地模型下载中（首次约 1GB）'
+  return '本地模型下载中（首次约 2GB）'
 })
 
 async function check() {

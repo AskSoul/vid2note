@@ -13,7 +13,7 @@
 
     <groupId>com.vid2note</groupId>
     <artifactId>vid2note-server</artifactId>
-    <version>1.0.0</version>
+    <version>1.0.1</version>
     <name>vid2note-server</name>
     <description>Vid2Note 视频笔记工作台 - Java 后端</description>
 
