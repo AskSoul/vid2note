@@ -1,0 +1,295 @@
+  <div class="player-page v2n-no-select" @contextmenu="onPlayerContextMenu">
+    <PlayerTopbar
+      :title="note?.title || $t('player.462c6304')"
+      :back-label="backLabel"
+      :layout-edit-mode="layoutEditMode"
+      :is-buyer="auth.isBuyer"
+      :note="note"
+      @back="backToWorkbench"
+      @reset-layout="resetLayout"
+      @reset-default="resetToDefaultInEdit"
+      @cancel-edit="cancelLayoutEdit"
+      @save-default="saveLayoutAsDefault"
+      @download="downloads.onDownload"
+    />
+
+    <!-- 重新生成期间（或上次失败后）：旧产物已删、新内容未出，当前展示的是历史快照的旧内容；
+         可在设置→大模型板块永久关闭，或点 × 本次页面内关闭 -->
+    <div v-if="note && showingOld && !regenHintOff && !oldBannerClosed" class="old-banner">
+      <el-icon><Clock /></el-icon>
+      <span class="old-banner-text">{{ $t('player.fd4ed6ab') }}</span>
+      <el-icon class="old-banner-close" :title="$t('player.cd68c781')" @click="oldBannerClosed = true"><Close /></el-icon>
+    </div>
+
+    <div v-if="loading" class="player-loading">
+      <el-skeleton style="width: 100%" :rows="10" animated />
+    </div>
+
+
+    <div v-else-if="loadError" class="player-loading">
+      <el-empty :description="loadError">
+        <el-button type="primary" @click="backToWorkbench">{{ $t('player.4fbcedbf') }}{{ backLabel }}</el-button>
+      </el-empty>
+    </div>
+
+    <div
+      v-else-if="note"
+      ref="layoutEl"
+      class="player-layout"
+      :class="{ 'wide-mode': wideMode, 'video-full': videoFull, 'vf-dragging': vfDragging, 'pip-on': pipOn, 'wide-video-rows': wideVideoRows, 'm-video-resized': mobileVideoResized, 'm-video-hidden': mobileVideoHidden }"
+      :style="layoutStyle"
+    >
+      <!-- 手机端竖屏：视频隐藏后顶部「显示视频」条（2026-12-17 用户需求，参考图 5）；
+           顶栏在手机端已移除，返回钮一并放在这里保证视频隐藏时仍可返回 -->
+      <div v-if="mobileVideoHidden" class="m-show-video">
+        <button class="m-show-back" :title="$t('player.4fbcedbf')" @click.stop="backToWorkbench">
+          <el-icon :size="18"><Back /></el-icon>
+        </button>
+        <button class="m-show-btn" :title="$t('player.b26a8a94')" @click.stop="showVideo">
+          <el-icon><ArrowDown /></el-icon><span>{{ $t('player.b26a8a94') }}</span>
+        </button>
+        <span class="m-show-spacer" />
+      </div>
+      <!-- 上排槽位：默认视频。面板顶部抓手可拖动与其他槽位交换位置；
+           手机端（需求5）：视频上方无导航栏（topbar 隐藏），全屏态上滑还原手势在此容器上 -->
+      <PlayerPaneGroup pos="top" :ctx="playerCtx" />
+
+      <!-- 横版视频在上排时上排是内容高（.wide-video-rows），拖高只会产生空白、拖矮只是裁切画面，
+           该维度没有调节价值 → 隐藏这条分隔条（竖版仍显示）。 -->
+      <div
+        v-if="!wideVideoRows"
+        class="splitter split-h"
+        :class="{ 'pip-off': pipOn && slots.right !== 'video' }"
+        :title="$t('player.81b2e9b3')"
+        @pointerdown="startH"
+      />
+
+      <!-- 手机端（≤768 纵向）：总结/导图与文稿左右滑动切换（每屏只显示一个板块，视频固定在上方）；
+           桌面/横屏/宽屏下 .m-swipe/.m-track/.m-slide 均 display:contents，不影响原有 grid 布局 -->
+      <!-- sheet（需求5 二轮 2026-11-13）：页签条+滑动板块包一层做进出场动画——
+           下拖进竖屏全屏时卡片向下滑出（leave），全屏态上滑/⌄ 还原时卡片从底部滑入（enter）；
+           桌面 .m-sheet display:contents 不参与布局。动画结束即摘 transform（不给 swipe 轨道留恒定矩阵，防劫持板块内 fixed 元素） -->
+      <Transition name="sheet">
+        <div v-show="!videoFull" class="m-sheet">
+      <!-- sheet 头：字幕|总结 页签 + 下拖全屏手势起点 + 手机端下载入口（顶栏手机端移除后的落点）；
+           下拖跟手进竖屏全屏，tap（位移<8）不拦截，页签点击/下载下拉照常 -->
+      <div
+        class="m-sheet-tabs"
+        @touchstart="onVfDragStart"
+        @touchmove="onVfDragMove"
+        @touchend="onVfDragEnd"
+        @touchcancel="onVfDragEnd"
+      >
+        <button class="m-tab" :class="{ on: mSlide === 0 }" @click="setMSlide(0)">{{ mTabLabel(0) }}</button>
+        <button class="m-tab" :class="{ on: mSlide === 1 }" @click="setMSlide(1)">{{ mTabLabel(1) }}</button>
+        <div class="m-tab-spacer" />
+        <!-- 视频高度把手（2026-12-17 用户需求，参考图 1/2/5）：绝对定位在 sheet 头正中（屏幕水平中心）；
+             手机竖屏默认只显示一条把手杆——仅可向上拖动缩小视频；单击杆切换「拖动调整 · 双击隐藏」提示
+             （延迟 360ms 避开双击窗口，双击不闪提示；再次单击隐藏），350ms 内双击隐藏视频；
+             横屏/桌面不渲染（横屏 .m-tab-spacer 仍作占位） -->
+        <div
+          v-if="mobilePortrait && !videoHidden && !pipOn"
+          class="m-video-handle"
+          @click.stop="onVideoHandleClick"
+          @dblclick.stop.prevent="onVideoHandleDblClick"
+        >
+          <span v-if="videoHintVisible" class="m-video-handle-text">{{ $t('player.85224530') }}</span>
+          <span v-else class="m-video-grip"></span>
+        </div>
+        <!-- 2026-12-26 #99：整页全屏入口移至 AI 悬浮球长按子菜单；视频控制条全屏按钮保留 -->
+        <el-dropdown class="m-tabs-dl" trigger="click" @command="downloads.onDownload">
+          <el-button size="small" type="primary" plain :icon="Download" :title="$t('player.8b3fe4a9')" />
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item
+                v-for="it in downloadMenuItems"
+                :key="it.cmd"
+                :command="it.cmd"
+                :divided="it.divided"
+                :disabled="it.disabled"
+                :title="it.title"
+              >{{ it.label }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
+      <div class="m-swipe" ref="mSwipeEl" @touchstart="onMSwipeStart" @touchmove="onMSwipeMove" @touchend="onMSwipeEnd" @touchcancel="onMSwipeEnd">
+        <div class="m-track">
+          <div class="m-slide">
+      <!-- 下排槽位：默认总结/导图 -->
+      <PlayerPaneGroup pos="bottom" :ctx="playerCtx" />
+          </div>
+          <div class="splitter split-v" :class="{ 'pip-off': pipOn && slots.right === 'video' }" :title="$t('player.31fbe98c')" @pointerdown="startV" />
+          <div class="m-slide">
+      <!-- 右列槽位：默认文稿 -->
+      <PlayerPaneGroup pos="right" :ctx="playerCtx" />
+          </div>
+        </div>
+      </div>
+        </div>
+      </Transition>
+    </div>
+
+    <!-- 查词悬浮窗（有道取词式）：头部悬停展开（默认只显示结果），以触发词矩形智能翻转定位（下方放不下弹上方、右侧放不下翻左侧）
+         真全屏时内嵌进视频面板根节点（body 下 fixed 元素在全屏 top layer 外不可见），可在面板内（含视频区域上）拖动 -->
+    <WordPopup
+      v-if="lookup"
+      :word="lookup.word"
+      :x="lookup.x"
+      :y="lookup.y"
+      :token-rect="lookup.token ?? null"
+      :context="lookup.context"
+      :task-id="taskId"
+      :lang="videoLang"
+      :pinned="lookupPinned"
+      :inline="paneFullscreen"
+      :teleport-to="paneFullscreen ? videoPane?.paneEl ?? null : null"
+      :bounds="paneFullscreen ? videoPane?.paneEl ?? null : null"
+      @update:pin="lookupPinned = $event"
+      @zone-enter="onPopupZoneEnter"
+      @zone-leave="onPopupZoneLeave"
+      @close="closeLookup"
+    />
+
+    <PlayerAbDialog v-model="abPanelVisible" :sentences="sentences" :task-id="taskId" :teleport-to="dialogTeleport" :start-index="abStartIdx" @apply="onAbApplied" />
+
+    <!-- 重新生成确认面板（共用组件）：可选关联重构下游（默认不关联）与总结模板；导图仅 LLM 生成，无关联项 -->
+    <RegenOptionsDialog
+      v-model="regenAskVisible"
+      :target="regenAskTarget"
+      :message="regenAskMessage"
+      :templates="regenTemplates"
+      :template-id="regenTemplateId" :preset-link-mindmap="regenPresetLinkMindmap"
+      @confirm="onRegenDialogConfirm"
+    />
+
+    <!-- 句子笔记页（学习模式竖三点菜单 / 笔记气泡进入）：笔记编辑 + 字幕句子 + 收藏图标 -->
+    <SentNoteDialog
+      v-if="noteSentence"
+      v-model="noteDialogVisible"
+      :task-id="taskId"
+      :sent-idx="noteSentIdx"
+      :sentence="noteSentence.text"
+      :time-label="shortTime(noteSentence.s)"
+      :number="noteSentenceNo"
+      :note="sentNotes.get(noteSentIdx) ?? ''"
+      :fav="sentFavs.has(noteSentIdx)"
+      :teleport-to="dialogTeleport"
+      @saved="onNoteSaved"
+      @fav="onFavToggled"
+    />
+
+    <!-- AI 讲解：可选择一/多句字幕讲解，支持追问，可保存为所选句子的笔记 -->
+    <ExplainDialog
+      v-model="explainVisible"
+      :task-id="taskId"
+      :sentences="sentences"
+      :initial="explainInitial"
+      :autostart="explainAutostart"
+      :notes="sentNotes"
+      :teleport-to="dialogTeleport"
+      @saved="onNoteSaved"
+    />
+  
+    <HistoryDialog :task-id="taskId" v-model="histVisible" @restored="onHistRestored" />
+
+    <!-- 下载选项弹窗 + 字幕 PDF 导出（PlayerDownloadDialogs 容器） -->
+    <PlayerDownloadDialogs
+      :task-id="taskId"
+      :note="note"
+      :sentences="sentences"
+      :cues="cues"
+      :favs="sentFavs"
+      :notes="sentNotes"
+    />
+
+    <!-- 播放器右键菜单（2026-12-20）：任务管理 + 页面跳转；订阅频道来源隐藏「移动到…」 -->
+    <ContextMenu
+      :visible="playerMenu.visible"
+      :x="playerMenu.x"
+      :y="playerMenu.y"
+      :items="playerMenuItems"
+      :teleport-to="dialogTeleport ?? 'body'"
+      @close="closePlayerMenu"
+    />
+
+    <!-- 分类管理（右键菜单 → 分类管理）：与工作台/笔记页同款 -->
+    <el-dialog
+      :persistent="false"
+      ref="catDlgEl"
+      v-model="catDialogVisible"
+      :title="$t('player.46a64074')"
+      :width="catDlgFull ? '100%' : '460px'"
+      :fullscreen="catDlgFull"
+      class="wb-cat-dialog"
+      :append-to="dialogTeleport ?? 'body'"
+    >
+      <template #header>
+        <span class="el-dialog__title" role="heading" aria-level="2">{{ $t('player.46a64074') }}</span>
+        <DialogMaxBtn :full="catDlgFull" @toggle="catDlgFull = !catDlgFull" />
+      </template>
+      <DialogResizeHandles v-if="catDialogVisible && !catDlgFull" @start="catRz.start" />
+      <div style="display: flex; gap: 8px; margin-bottom: 14px">
+        <el-input v-model="newCatName" :placeholder="$t('player.687b3750')" maxlength="32" @keyup.enter="onCreateCategoryInline" />
+        <el-button type="primary" :disabled="!newCatName.trim()" @click="onCreateCategoryInline">{{ $t('player.43b14c4d') }}</el-button>
+      </div>
+      <el-empty v-if="!menuCategories.length" :description="$t('player.373e989e')" :image-size="60" />
+      <div v-for="c in menuCategories" :key="c.id" class="cat-row">
+        <span class="cat-name">{{ c.name }}</span>
+        <span class="muted">{{ c.taskCount }} {{ $t('player.8dc8cc6a') }}</span>
+        <div style="flex: 1" />
+        <el-button size="small" text @click="onRenameCategory(c)">{{ $t('player.de5f0b33') }}</el-button>
+        <el-button size="small" type="danger" text @click="onDeleteCategory(c)">{{ $t('player.c608b563') }}</el-button>
+      </div>
+    </el-dialog>
+
+    <!-- 移动到…（右键菜单 → 移动到…）：目标=工作台顶层或任一深度分组；仅工作台进入的播放器提供 -->
+    <el-dialog
+      v-model="moveDlg.visible"
+      :title="$t('player.0ad2d399')"
+      width="440px"
+      :persistent="false"
+      :append-to="dialogTeleport ?? 'body'"
+    >
+      <div class="muted" style="margin-bottom: 10px">
+        {{ $t('player.105f2fad') }}{{ note?.title || $t('player.22504657') }}{{ $t('player.bb28ee96') }}
+      </div>
+      <div v-if="moveDlg.loading" class="muted" style="padding: 12px 0">{{ $t('player.9edcfcbd') }}</div>
+      <div v-else class="mv-tree">
+        <div
+          class="mv-row"
+          :class="{ 'is-selected': moveDlg.picked && moveDlg.target === null, 'is-disabled': moveCurrentId === null }"
+          @click="pickMoveTarget(null)"
+        >
+          <span class="mv-icon">🏠</span>
+          <span class="mv-name">{{ $t('player.ed27821f') }}</span>
+          <span v-if="moveCurrentId === null" class="mv-cur">{{ $t('player.b182098f') }}</span>
+        </div>
+        <div
+          v-for="row in moveTreeRows"
+          :key="row.g.id"
+          class="mv-row"
+          :class="{ 'is-selected': moveDlg.picked && moveDlg.target === row.g.id, 'is-disabled': moveCurrentId === row.g.id }"
+          :style="{ paddingLeft: row.depth * 18 + 4 + 'px' }"
+          @click="pickMoveTarget(row.g.id)"
+        >
+          <span
+            class="gm-arrow"
+            :class="{ 'is-collapsed': !moveExpandedIds.has(row.g.id), 'is-leaf': subGroupCountOf(row.g.id) === 0 }"
+            @click.stop="toggleMoveExpand(row.g.id)"
+          >
+            <el-icon><ArrowDown /></el-icon>
+          </span>
+          <span class="mv-icon">📁</span>
+          <span class="mv-name" :title="row.g.name">{{ row.g.name }}</span>
+          <span class="mv-count">{{ row.g.noteCount }} {{ $t('player.4a5233a8') }}</span>
+          <span v-if="moveCurrentId === row.g.id" class="mv-cur">{{ $t('player.b182098f') }}</span>
+        </div>
+        <div v-if="!moveTreeRows.length" class="muted" style="padding: 8px 6px">{{ $t('player.d567cebf') }}</div>
+      </div>
+      <template #footer>
+        <el-button @click="moveDlg.visible = false">{{ $t('player.e2700635') }}</el-button>
+        <el-button type="primary" :disabled="!moveDlg.picked || moveDlg.loading" @click="confirmMove">{{ $t('player.9d26a5ed') }}</el-button>
+      </template>
+    </el-dialog>
+  </div>

@@ -252,7 +252,8 @@ public class CookieManageService {
             case Platforms.YOUTUBE -> settingsService.decryptYoutubeCookie(s);
             case Platforms.TWITTER -> settingsService.decryptTwitterCookie(s);
             case Platforms.INSTAGRAM -> settingsService.decryptInstagramCookie(s);
-            default -> settingsService.decryptFacebookCookie(s);
+            case Platforms.FACEBOOK -> settingsService.decryptFacebookCookie(s);
+            default -> null;
         };
     }
 

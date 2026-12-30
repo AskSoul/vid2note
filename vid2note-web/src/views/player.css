@@ -1,0 +1,971 @@
+
+.player-page {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* 重新生成期间旧内容回显提示条 */
+.old-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 10px 18px 0;
+  padding: 7px 14px;
+  font-size: 13px;
+  color: var(--el-color-warning);
+  background: var(--el-color-warning-light-9, #fdf6ec);
+  border: 1px solid var(--el-color-warning-light-5, #f3d19e);
+  border-radius: 8px;
+}
+.old-banner-text {
+  flex: 1;
+}
+.old-banner-close {
+  flex-shrink: 0;
+  cursor: pointer;
+  opacity: 0.75;
+}
+.old-banner-close:hover {
+  opacity: 1;
+}
+.player-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40px;
+}
+
+/* 竖屏全屏（video-full）：块布局接管手机 flex / 横屏 grid，视频满屏（基础层兜底） */
+.player-layout.video-full {
+  display: block;
+  padding: 0;
+  background: #000;
+}
+/* sheet（需求5）：手机端=页签条+滑动板块的弹性容器（承载进出场动画），桌面 display:contents 不参与布局 */
+.m-sheet {
+  display: contents;
+}
+/* sheet 进出场（二轮反馈：下拖全屏卡片下滑消失、还原时从底部滑入）：动画结束即摘 transform，
+   不给 swipe 轨道留恒定矩阵（防劫持板块内 position:fixed 的「全网页导图」） */
+.sheet-enter-active,
+.sheet-leave-active {
+  transition: transform 0.3s ease, opacity 0.3s ease;
+}
+.sheet-enter-from,
+.sheet-leave-to {
+  transform: translateY(100%);
+  opacity: 0;
+}
+/* sheet 头（需求5）：手机端专属，桌面整条隐藏（显式 grid 下自动放置会破坏布局） */
+.m-sheet-tabs {
+  display: none;
+}
+.player-layout {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 5px var(--col-right, minmax(320px, 1fr));
+  /* 2026-12-05：默认行高由 auto 改 minmax(0,1fr) —— auto 会让上排按内容撑开、超出可用高度
+     （用户反馈「恢复默认布局视频窗口超出最大限制」）。两排等分并允许收缩，配合视频槽 max-height 封顶。
+     ★L2（2026-12-07 用户反馈「视频板块和总结板块之间有空隙」）：横版视频的 pane 高按 aspect-ratio
+     算（宽度÷比例），而 1fr 等分把上排固定成一半高——两者不一致，差额全变成视频下方的死区
+     （实测 1000×800：上排 359、视频 269.8、死区 65.2px）。wide-video-rows 时上排改按内容高度，
+     总结吃剩余空间；竖版/方版仍走 1fr（竖版内容高由 --video-max-h 封顶，auto 会把它顶满反而挤压总结）。 */
+  grid-template-rows: var(--row-top, minmax(0, 1fr)) 5px minmax(160px, 1fr);
+  grid-template-areas:
+    'top vsplit right'
+    'hsplit vsplit right'
+    'bottom vsplit right';
+  padding: 10px 18px 14px;
+  min-height: 0;
+}
+/* ---------- 宽屏模式：三区纵向排列，整页可滚动（视频全宽 → 总结/导图 → 文稿） ---------- */
+.player-layout.wide-mode {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: 12px 28px 20px;
+}
+.player-layout.wide-mode .splitter,
+.player-layout.wide-mode .slot-grip {
+  display: none;
+}
+.player-layout.wide-mode .pane-slot {
+  width: 100%;
+  min-height: 0;
+  border-radius: 0;
+}
+.player-layout.wide-mode .pane-slot.panel-video {
+  order: 1;
+  flex: none;
+  background: transparent; /* 视频居中为圆角黑卡，两侧透出页面底色（不再是黑色贴边） */
+  border-radius: 10px;
+  overflow: hidden;
+}
+.player-layout.wide-mode .pane-slot.panel-summary {
+  order: 2;
+  flex: none;
+  height: min(78vh, 880px);
+  padding: 14px 0 0;
+}
+.player-layout.wide-mode .pane-slot.panel-transcript {
+  order: 3;
+  flex: none;
+  height: 62vh;
+  min-height: 320px;
+  padding: 14px 0 0;
+}
+.pane-slot {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-radius: 10px;
+}
+.pane-slot.drag-over {
+  outline: 2px dashed var(--v2n-accent);
+  outline-offset: -2px;
+}
+/* ★L2（2026-12-07）→ 2026-12-08 扩到「横版视频恒生效」：上排按视频内容高度，消除视频下方死区。
+   --row-top 若存在仍被 grid 引用会覆盖 auto，所以这里显式用 auto 并让 rowTop 只作用于
+   --video-max-h（VideoPane 的 max-height 上限），保证「拖矮上排裁切视频」仍有效。 */
+.player-layout.wide-video-rows {
+  grid-template-rows: minmax(0, auto) 5px minmax(160px, 1fr);
+}
+/* 可用高不足时由 slot-body 的 flex 收缩兜底（实测 1920×640：pane 374 < 内容高 414，不溢出） */
+/* 手机端左右滑容器的桌面/横屏/宽屏形态：完全不参与布局（子元素直接成为 grid/flex 项） */
+.m-swipe,
+.m-track,
+.m-slide {
+  display: contents;
+}
+
+.slot-top {
+  grid-area: top;
+}
+.slot-bottom {
+  grid-area: bottom;
+}
+.slot-right {
+  grid-area: right;
+}
+/* 槽位抓手：按住可把面板拖到其他槽位交换位置 */
+.slot-grip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 20px;
+  padding: 0 8px;
+  margin-bottom: 4px;
+  width: fit-content;
+  font-size: 11px;
+  color: var(--v2n-muted, #8b93a5);
+  cursor: grab;
+  user-select: none;
+  border-radius: 6px;
+}
+.slot-grip:active {
+  cursor: grabbing;
+}
+.slot-grip:hover {
+  color: var(--v2n-accent);
+  background: var(--v2n-panel);
+}
+.grip-dots {
+  letter-spacing: -1px;
+  font-size: 13px;
+}
+.slot-body {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.splitter {
+  border-radius: 4px;
+  z-index: 2;
+  transition: background 0.15s ease, opacity 0.15s ease;
+}
+.splitter:hover {
+  background: var(--v2n-accent);
+  opacity: 0.55;
+}
+.split-h {
+  grid-area: hsplit;
+  cursor: row-resize;
+  margin: 2px 0;
+}
+.split-v {
+  grid-area: vsplit;
+  cursor: col-resize;
+  margin: 0 2px;
+}
+/* 画中画收起：视频槽整体让位（宽屏/小屏 flex 布局同样生效），对应向的分隔条一并隐藏；
+   剩余两槽的占满网格由 pipLayoutStyle 动态给出（按槽位交换后的排列自适应） */
+.pane-slot.pip-video-off,
+.splitter.pip-off {
+  display: none;
+}
+.tabs-panel {
+  flex: 1;
+  position: relative;
+  background: var(--v2n-panel);
+  border: 1px solid var(--v2n-border);
+  border-radius: 10px;
+  padding: 6px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+/* 页签行右侧的重构入口/进度片（浮在页签栏空白处） */
+.tabs-regen {
+  position: absolute;
+  top: 11px;
+  right: 14px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  /* 手机端改流内行后成为 .tabs-panel（flex column）的子项：页签内容很高时 flex 收缩
+     会把这行压成 0 高（按钮溢出被 overflow-x:auto 连带的 y 裁剪=手机横屏工具行整行不可见），
+     基础层固定不收缩，高度交给内容 */
+  flex-shrink: 0;
+  flex-wrap: wrap; /* 桌面窄面板（如宽屏下 bottom 槽 <490px）时换行，避免 nowrap 向右溢出面板 */
+  row-gap: 4px;
+  /* 项间距统一走容器 gap（EP 相邻按钮 margin 已清零）；桌面 14px + EP 文本按钮自带 11px 水平内边距
+     视觉间隔达 ~36px（2026-11-05 用户反馈间隔太大）→ 收紧为 8px + 按钮内边距 4px（视觉 ~16px） */
+  column-gap: 8px;
+  max-width: calc(100% - 160px);
+}
+/* 文稿/总结两条工具行统一：EP 相邻按钮默认 margin-left 12px 与容器 gap 叠加造成间隔忽宽忽窄，清零 */
+.tabs-regen-spacer {
+  display: none;
+}
+.tabs-regen .el-button + .el-button,
+.transcript-tools .el-button + .el-button {
+  margin-left: 0;
+}
+/* EP small 文本按钮默认水平内边距 11px 侧，与容器 gap 相加视觉间隔 ~36px；收窄到 4px（间隔全部来自 gap 节奏） */
+.tabs-regen .el-button,
+.transcript-tools .el-button {
+  padding: 5px 4px;
+}
+.regen-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--v2n-muted, #8b93a5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.regen-chip .el-icon {
+  flex-shrink: 0;
+}
+/* 总结定位开关（内容总结页签右上角，与「重新生成」同一行；与相邻项的间隔由 tabs-regen gap 统一） */
+.sum-loc {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--v2n-muted, #8b93a5);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sum-loc:hover {
+  color: var(--v2n-accent, #3b82f6);
+}
+/* ---------- L1（2026-12-07 用户反馈）：总结面板被拖窄后工具行压住页签 ----------
+ * 面板宽度由 ResizeObserver 量出后落到 .sum-head-*（不用 @container：会劫持「全网页导图」的 fixed）。
+ * icon（<600）：按钮只剩图标，文字收起（各按钮 title 已带说明）；
+ * stack（<460）：改流内独立一行排在页签上方，横向滑动兜底——再窄也不与页签相交。 */
+/* 文字 span 在 ElButton 内部渲染，不带本组件的 data-v —— 必须 :deep 才能命中 */
+.tabs-panel.sum-head-icon :deep(.tabs-regen .el-button > span) {
+  display: none;
+}
+.tabs-panel.sum-head-icon .tabs-regen .sum-loc > span {
+  display: none;
+}
+/* 图标态收紧间距：只剩图标时 4px 显得松散；max-width 仍给页签留够位置（页签实测 ~290px）。
+   ★nowrap：绝对定位 + wrap 时换行是向下长，会垂直压到页签行；单行放不下改横向滑动。 */
+.tabs-panel.sum-head-icon .tabs-regen {
+  column-gap: 2px;
+  max-width: calc(100% - 300px);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs-panel.sum-head-icon .tabs-regen::-webkit-scrollbar {
+  display: none;
+}
+.tabs-panel.sum-head-icon .tabs-regen > * {
+  flex-shrink: 0;
+}
+.tabs-panel.sum-head-icon .tabs-regen .el-button {
+  padding: 5px 4px;
+}
+/* 总结定位开关只剩开关本体：给它留一点与相邻图标的间距 */
+.tabs-panel.sum-head-icon .tabs-regen .sum-loc {
+  gap: 0;
+  margin-right: 2px;
+}
+.tabs-panel.sum-head-stack .tabs-regen {
+  position: static;
+  max-width: none;
+  justify-content: flex-end;
+  padding: 0 4px 6px;
+  column-gap: 4px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.tabs-panel.sum-head-stack .tabs-regen::-webkit-scrollbar {
+  display: none;
+}
+.tabs-panel.sum-head-stack :deep(.el-tabs) {
+  height: auto;
+  flex: 1;
+  min-height: 0;
+}
+/* 重新生成确认面板：说明文案 + 总结模板选择 */
+.learn-tools-row {
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--v2n-border);
+}
+.regen-ask-msg {
+  color: var(--v2n-text, #303133);
+  line-height: 1.7;
+}
+.regen-ask-template {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 16px;
+}
+.regen-ask-label {
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--v2n-muted, #8b93a5);
+}
+.tabs-panel :deep(.el-tabs) {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.tabs-panel :deep(.el-tabs__content) {
+  flex: 1;
+  overflow: hidden;
+}
+/* 补全高度链：el-tab-pane 默认 auto，百分比高度在此断链导致导图 SVG 塌缩到 150px */
+.tabs-panel :deep(.el-tab-pane) { height: 100%; }
+/* 页签内容包裹层：为目录覆盖层提供定位上下文 */
+.tab-pane-wrap { position: relative; height: 100%; min-height: 0; }
+.tab-scroll {
+  height: 100%;
+  overflow-y: auto;
+  padding: 4px 4px 4px 0;
+  /* 2026-12-06 用户反馈：视频信息页签「展开全部/收起」文字底部被裁一半。
+     真因不是按钮自身——height:100% 在 content-box 下再加 8px 上下 padding，
+     实际比父级 .el-tabs__content（overflow:hidden）高 8px，滚到底时最后一行的下沿
+     正好落在这被裁的 8px 里（实测按钮 bottom 710.8 > 内容区 bottom 707，差 3.8px）。
+     改 border-box 让 100% 含 padding，三个页签（信息/总结/导图）一并消除这 8px 隐形裁切。 */
+  box-sizing: border-box;
+}
+.map-scroll {
+  overflow: hidden;
+}
+.quick-scroll {
+  padding: 4px 4px 4px 0;
+}
+.transcript-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  /* 外框与总结面板（.tabs-panel）统一：标题/工具行收进卡片内（此前标题行裸露在卡片上方，
+     2026-11-05 用户反馈两板块外框风格不一致） */
+  background: var(--v2n-panel);
+  border: 1px solid var(--v2n-border);
+  border-radius: 10px;
+  padding: 8px 14px 10px;
+}
+.transcript-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  padding: 0;
+  /* 文稿面板作为容器：窄面板时收纳模式切换按钮（@container） */
+  container-type: inline-size;
+}
+.transcript-header span:first-child {
+  font-weight: 600;
+  color: var(--v2n-heading);
+  flex-shrink: 0;
+}
+.transcript-tools {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  /* 列间距与总结工具行同节奏（EP 相邻 margin 已清零，间隔全部来自此处）；
+     14px+按钮内边距视觉 ~36px 太大（2026-11-05 用户反馈）→ 8px（按钮内边距已统一收窄） */
+  gap: 6px 8px;
+}
+/* 窄文稿面板：EP small radio inner 默认 8px 水平内边距使「文章」二字 40px 宽卡满、末字边缘被裁：放宽 1px */
+@container (max-width: 640px) {
+  .mode-toggle .el-radio-button__inner {
+    padding: 5px 11px; /* 5px 9px 时「字幕」二字仍被裁 1-2px,再放宽 */
+  }
+}
+.mode-toggle {
+  flex-shrink: 0;
+}
+/* 文稿双语开关（文稿工具行，与字幕菜单「文稿双语」同状态；关联时写透同步视频画面双语） */
+.dual-toggle {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--v2n-text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+.regen-btn {
+  flex-shrink: 0;
+}
+
+/* ---------- 手机端适配（≤768px）：需求5 重做——视频上方无导航栏，B站 App 式视频+sheet 布局 ---------- */
+@media (max-width: 768px) {
+  /* 顶栏整条移除（需求5）：返回/标题进视频 overlay（VideoPane .vc-top），学习模式进控制条常驻按钮，
+     下载进 sheet 头右侧，主题走设置→常规；桌面端顶栏保留但学习模式/同步滚动同样移除（2026-11-15） */
+  .player-layout,
+  .player-layout.wide-mode {
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
+    padding: 8px 10px 14px;
+  }
+  /* 非宽屏：单屏布局——视频固定在上（sheet 全宽贴边，B站式），字幕/总结左右滑切换 */
+  .player-layout:not(.wide-mode) {
+    overflow-y: hidden;
+    overflow-x: hidden;
+    padding: 0;
+  }
+  .player-layout:not(.wide-mode) .pane-slot.panel-video {
+    order: 1;
+    flex: none;
+    /* 2026-12-05 修复「手机竖屏视频下方一片黑色空白」：原 max-height:46dvh 只封顶不收口——
+       视频按比例算出较矮高度时，槽位盒子仍被拉到 46dvh，多出来的部分就是黑区（用户在 5:3 竖屏
+       实测看到进度条底下一条黑）。改为「按内容收缩 + 上限」：槽位高度由内部 video-pane 决定，
+       46dvh 仅作最高限制；同时给 video-pane 补 max-height 让它也不超。 */
+    height: auto;
+    max-height: 46dvh;
+    border-radius: 0;
+  }
+  .player-layout:not(.wide-mode) .pane-slot.panel-video .video-pane {
+    max-height: 46dvh;
+  }
+  /* sheet 容器（页签+滑动板块）：视频下方整体一块，进出场动画作用于此 */
+  .player-layout:not(.wide-mode) .m-sheet {
+    order: 2;
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  /* sheet 头：字幕|总结 页签 + 下载入口（需求5）；下拖全屏手势在此条上 */
+  .m-sheet-tabs {
+    position: relative; /* 视频高度把手绝对居中于整条页签行（屏幕水平中心） */
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 6px 10px 2px;
+    background: var(--v2n-panel);
+    touch-action: none; /* 纵向手势由 JS 接管（下拖全屏），页签点击不受影响 */
+  }
+  .m-tab {
+    border: none;
+    background: transparent;
+    color: var(--v2n-text-dim);
+    font-size: 15px;
+    font-weight: 600;
+    padding: 6px 10px;
+    cursor: pointer;
+    position: relative;
+  }
+  .m-tab.on {
+    color: var(--v2n-text);
+  }
+  .m-tab.on::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--v2n-accent);
+  }
+  .m-tab-spacer {
+    flex: 1;
+    min-width: 0;
+  }
+  /* 手机竖屏：视频高度把手——绝对定位在 sheet 行正中（屏幕水平中心，不随左右页签/按钮宽度偏移）；
+     默认一条横向把手杆（参考图 2 红框），单击切换提示文案（提示文字 99px 可溢出 80px 热区，不挤压页签/按钮） */
+  .m-video-handle {
+    position: absolute;
+    left: 50%;
+    top: 6px;
+    bottom: 2px;
+    transform: translateX(-50%);
+    z-index: 2;
+    width: 80px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: ns-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  .m-video-grip {
+    display: block;
+    flex: none;
+    width: 44px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--v2n-text-dim);
+    opacity: 0.55;
+    pointer-events: none;
+  }
+  .m-video-handle-text {
+    flex: none;
+    font-size: 11px;
+    line-height: 1.2;
+    color: var(--v2n-text-dim);
+    white-space: nowrap;
+    letter-spacing: 0.2px;
+    pointer-events: none;
+  }
+  .m-tabs-dl {
+    flex: none;
+  }
+  .player-layout:not(.wide-mode) .m-swipe {
+    flex: 1;
+    min-height: 0;
+    display: block;
+    overflow: hidden;
+    touch-action: pan-y; /* 纵向滚动交给面板内部，横向手势由 JS 接管 */
+  }
+  .player-layout:not(.wide-mode) .m-track {
+    display: flex;
+    width: 200%;
+    height: 100%;
+  }
+  .player-layout:not(.wide-mode) .m-slide {
+    display: flex;
+    width: 50%;
+    height: 100%;
+    min-width: 0;
+  }
+  .player-layout:not(.wide-mode) .m-swipe .pane-slot {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+  }
+  .player-layout .splitter,
+  .player-layout .slot-grip {
+    display: none;
+  }
+  .player-layout .pane-slot {
+    width: 100%;
+    min-height: 0;
+    border-radius: 10px;
+  }
+  /* 面板按类型排序：视频 → sheet 头 → 滑动板块（与槽位交换无关） */
+  .player-layout .pane-slot.panel-video {
+    order: 1;
+    flex: none;
+    background: #000;
+    overflow: hidden;
+  }
+  .player-layout .pane-slot.panel-summary {
+    order: 2;
+    flex: none;
+    height: auto;
+    max-height: 80vh;
+    margin-top: 10px;
+  }
+  .player-layout .pane-slot.panel-transcript {
+    order: 3;
+    flex: none;
+    height: auto;
+    max-height: 65vh;
+    margin-top: 10px;
+  }
+  /* ---- 竖屏全屏（video-full，需求5）：视频容器满屏黑底，sheet 收起 ---- */
+  .player-layout.video-full {
+    padding: 0;
+    background: #000;
+  }
+  .player-layout.video-full .pane-slot.panel-video {
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+  }
+  /* ---- 手机竖屏视频隐藏态（双击「拖动调整 · 双击隐藏」把手，2026-12-17）：
+     视频槽高度收 0（不卸载 VideoPane，音频继续播放），顶部显示「显示视频」条（参考图 5） ---- */
+  .player-layout.m-video-hidden .pane-slot.panel-video {
+    height: 0 !important;
+    max-height: 0 !important;
+    margin: 0;
+    overflow: hidden;
+  }
+  .m-show-video {
+    order: 0;
+    flex: none;
+    display: flex;
+    align-items: center;
+    padding: 4px 6px 4px;
+    background: var(--v2n-panel);
+    border-bottom: 1px solid var(--v2n-border);
+  }
+  .m-show-back {
+    flex: none;
+    width: 36px;
+    height: 36px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    background: transparent;
+    color: var(--v2n-text);
+    cursor: pointer;
+  }
+  .m-show-spacer {
+    flex: none;
+    width: 36px;
+  }
+  .m-show-btn {
+    flex: 1;
+    min-width: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    border: none;
+    background: transparent;
+    color: var(--v2n-text-dim);
+    font-size: 14px;
+    padding: 8px 4px;
+    cursor: pointer;
+  }
+  .m-show-btn .el-icon {
+    font-size: 13px;
+  }
+  /* 拖动中/自定义高度/全屏态：放开 46dvh 上限，槽位高度交给内联 height / CSS（sheet 卡片由 flex 自然让位） */
+  .player-layout.vf-dragging .pane-slot.panel-video,
+  .player-layout.m-video-resized .pane-slot.panel-video {
+    max-height: none;
+  }
+  /* 进/出全屏/隐藏/自定义高度的视频高度平滑（拖动中除外——跟手帧不需要过渡） */
+  .player-layout:not(.vf-dragging) .pane-slot.panel-video {
+    transition: height 0.3s ease;
+  }
+  /* 拖动中/自定义高度/全屏态：视频面板撑满容器（画面 contain 居中，露黑边不变形） */
+  .player-layout.vf-dragging .pane-slot.panel-video .video-pane,
+  .player-layout.m-video-resized .pane-slot.panel-video .video-pane,
+  .player-layout.video-full .pane-slot.panel-video .video-pane {
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+  }
+  /* 页签右上角的重新生成/格式切换工具行：绝对定位会盖住窄屏页签，改流内行排在页签上方。
+     开关贴左+按钮组贴右（sum-loc margin-right:auto），左右各留 8px 与面板边距对称；
+     原先 flex-end 聚右在内容偏宽时会向左溢出（leftGap 为负）且左间隔随内容宽漂移、无法对称 */
+  .tabs-regen {
+    position: static;
+    max-width: none;
+    padding: 0 8px 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    column-gap: 8px; /* 手机端收紧（基础 14px），间隔仍全部来自容器 gap */
+  }
+  .tabs-regen-spacer {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .tabs-regen::-webkit-scrollbar {
+    display: none;
+  }
+  .tabs-regen .sum-loc {
+    margin-right: auto;
+  }
+  /* 按钮内边距收紧（水平 0：点按热区=文字宽+容器 gap 仍足够），保证「总结定位+编辑+重新生成+历史」375px 一行放下（el+el margin 已在基础层清零） */
+  .tabs-regen .el-button {
+    padding: 5px 0;
+  }
+  .tabs-panel :deep(.el-tabs) {
+    height: auto;
+    flex: 1;
+    min-height: 0;
+  }
+  /* 文稿工具行（文稿+字幕/文章+双语+编辑字幕+重新生成）窄屏压间距挤进一行；
+     极窄屏放不下时横向滑动兜底。处理中 chip 可被压缩让位 */
+  .transcript-header {
+    gap: 8px;
+  }
+  .transcript-tools {
+    flex-wrap: nowrap;
+    gap: 4px 6px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .transcript-tools::-webkit-scrollbar {
+    display: none;
+  }
+  .transcript-tools .el-button {
+    padding: 5px 6px;
+  }
+  /* EP 相邻按钮默认 12px margin 会叠加在行 gap 上（编辑字幕↔重新生成出现 18px 大空隙），统一走 gap */
+  .transcript-tools .el-button + .el-button {
+    margin-left: 0;
+  }
+  .transcript-tools :deep(.el-radio-button__inner) {
+    /* 贴文字盒（宽度随文本自适应，任意字号不裁）：盒缘节奏与按钮一致，视觉间隔统一 */
+    padding: 5px 4px;
+  }
+  .transcript-tools .regen-chip {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+}
+
+/* ---------- 手机/平板横屏（触屏+横向，2026-11-13 真机反馈重做）：左视频全高 + 右字幕/总结 sheet 两列
+   （按触屏判定不按 500px 内容高——真机浏览器横屏内容区常 >500px，旧判定漏触发）。
+   宽>768 时 ≤768 块不命中，本块独立成完整布局；写在 ≤768 块之后以覆盖其堆叠规则。
+   桌面（hover:hover/pointer:fine）不命中，矮横窗保持桌面三区 grid */
+@media (orientation: landscape) and (hover: none), (orientation: landscape) and (pointer: coarse) {
+  .player-layout:not(.wide-mode) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 5px minmax(300px, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-areas: 'video vsplit sheet';
+    overflow: hidden;
+    padding: 0;
+  }
+  .player-layout .pane-slot.panel-video {
+    grid-area: video;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+    background: #000;
+    overflow: hidden;
+  }
+  /* 左列视频撑满全高（2026-11-13 真机反馈「横屏界面优化」）：pane 100% 高、画面 contain 居中
+     ——黑边上下均匀分布（旧版 pane 按 aspect-ratio 缩、余量全堆在底部），控制条/恒显进度条
+     贴面板底=屏幕底（YouTube 横屏式观感）。
+     ★2026-12-05 补 max-height:none：VideoPane 里横版视频新加了 `.video-pane.is-wide`
+     （height:auto + aspect-ratio + max-height:var(--video-max-h)），手机横屏 MQ 的 100vh-120px
+     上限压过这里的 height:100% —— pane 只有 294px 而 slot 414px，底下露出 120px 纯黑（用户截图）。
+     横屏左列本就要撑满全高、黑边交给 contain 均匀分布，故显式放开上限。 */
+  .player-layout .pane-slot.panel-video .video-pane {
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    max-width: none;
+    max-height: none;
+    margin: 0;
+  }
+  .player-layout .splitter.split-v {
+    grid-area: vsplit;
+    display: block; /* 右列宽度可拖（pointer 拖动触屏可用） */
+  }
+  .player-layout .splitter.split-h {
+    display: none;
+  }
+  .player-layout:not(.wide-mode) .m-sheet {
+    grid-area: sheet;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+  }
+  /* #45（2026-12-04）：小窗（PiP）开启 + 触屏横屏——视频槽收起后原两列网格半屏留黑。
+     桌面三槽的 pipLayoutStyle 内联 grid-template-areas 里没有 sheet 区域名，.m-sheet 被排进隐式轨道，
+     显式三列仍占位 → 左侧全黑。这里覆盖为单列（sheet 独占满宽），并隐藏无意义的左右拖柄。 */
+  .player-layout.pip-on:not(.wide-mode) {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-areas: 'sheet' !important;
+  }
+  .player-layout.pip-on:not(.wide-mode) .splitter.split-v {
+    display: none !important;
+  }
+  .player-layout.pip-on:not(.wide-mode) .pane-slot.panel-video {
+    display: none !important;
+  }
+  .m-sheet-tabs {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px 2px;
+    background: var(--v2n-panel);
+    touch-action: none;
+  }
+  /* 页签按钮：与竖屏同一套样式（2026-11-13 平板横屏反馈——旧版 .m-tab 只写在竖屏 MQ，
+     横屏退化为浏览器原生灰按钮、无选中指示条） */
+  .m-tab {
+    border: none;
+    background: transparent;
+    color: var(--v2n-text-dim);
+    font-size: 15px;
+    font-weight: 600;
+    padding: 6px 10px;
+    cursor: pointer;
+    position: relative;
+  }
+  .m-tab.on {
+    color: var(--v2n-text);
+  }
+  .m-tab.on::after {
+    content: '';
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--v2n-accent);
+  }
+  .m-tab-spacer {
+    flex: 1;
+  }
+  .m-tabs-dl {
+    flex: none;
+  }
+  .player-layout:not(.wide-mode) .m-swipe {
+    flex: 1;
+    min-height: 0;
+    display: block;
+    overflow: hidden;
+    touch-action: pan-y; /* 右列内保留 字幕↔总结 左右滑切换 */
+  }
+  .player-layout:not(.wide-mode) .m-track {
+    position: relative; /* 轨道内分隔条走绝对定位（脱离 flex 流），slide 保持各 50% 整宽 */
+    display: flex;
+    width: 200%;
+    height: 100%;
+  }
+  /* 轨道内分栏拖柄定位在页 0 右缘（页 1 不越界漏缝）；grid 中缝 5px 由 player-layout 的列定义承担 */
+  .player-layout:not(.wide-mode) .m-track .splitter.split-v {
+    position: absolute;
+    left: calc(50% - 5px);
+  }
+  .player-layout:not(.wide-mode) .m-slide {
+    display: flex;
+    width: 50%;
+    height: 100%;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .player-layout:not(.wide-mode) .m-swipe .pane-slot {
+    width: 100%;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+  }
+  .player-layout .slot-grip {
+    display: none; /* HTML5 drag 触屏不可用 */
+  }
+  .player-layout .pane-slot {
+    width: auto;
+  }
+  /* 宽屏模式保持三区纵向整页滚动（视频上限放开） */
+  .player-layout.wide-mode .pane-slot.panel-video {
+    max-height: none;
+  }
+  /* 竖屏/横屏全屏（video-full）：块布局接管两列 grid，视频满屏 */
+  .player-layout.video-full {
+    display: block;
+    padding: 0;
+    background: #000;
+  }
+  .player-layout.video-full .pane-slot.panel-video {
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+  }
+  .player-layout.video-full .m-sheet {
+    display: none;
+  }
+  .player-layout.vf-dragging .pane-slot.panel-video {
+    max-height: none;
+  }
+  .player-layout:not(.vf-dragging) .pane-slot.panel-video {
+    transition: height 0.3s ease;
+  }
+  .player-layout.vf-dragging .pane-slot.panel-video .video-pane,
+  .player-layout.video-full .pane-slot.panel-video .video-pane {
+    width: 100%;
+    height: 100%;
+    aspect-ratio: auto;
+    max-width: none;
+    margin: 0;
+  }
+  /* sheet 内容工具行紧凑（横屏矮视口） */
+  .tabs-regen {
+    position: static;
+    max-width: none;
+    padding: 0 8px 4px;
+    column-gap: 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .tabs-regen-spacer {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+  }
+  .tabs-regen::-webkit-scrollbar {
+    display: none;
+  }
+  .tabs-panel :deep(.el-tabs) {
+    height: auto;
+    flex: 1;
+    min-height: 0;
+  }
+  .transcript-header {
+    gap: 8px;
+  }
+  .transcript-tools {
+    flex-wrap: nowrap;
+    gap: 4px 8px;
+  }
+  .transcript-tools .el-button {
+    padding: 5px 4px;
+  }
+  .transcript-panel :deep(.el-radio-button__inner) {
+    padding: 4px 8px;
+  }
+}
+
+/* 视频信息页签的 .info-* 样式已随组件搬到 components/player/VideoInfoPane.vue */

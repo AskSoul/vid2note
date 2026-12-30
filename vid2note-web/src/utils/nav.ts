@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 /**
  * 「从哪进回哪」统一口径（2026-12-08 用户需求）：
  * 从 A 页进入 B 页，B 页的返回按钮必须回到 A 页，且 A 页的筛选/搜索/滚动等状态原样恢复。
@@ -38,15 +39,16 @@ export function readBack(q: Record<string, unknown> | null | undefined): string 
 
 /** 返回目标页的展示名（顶部返回按钮文案）：已知路由取短名，未知回「返回」 */
 const PATH_LABELS: Array<[RegExp, string]> = [
-  [/^\/channel\//, '频道'],
-  [/^\/following/, '订阅'],
-  [/^\/notes\/\d+/, '笔记'],
-  [/^\/notes/, '笔记'],
-  [/^\/drive/, '网盘'],
-  [/^\/vocab/, '生词本'],
-  [/^\/settings/, '设置'],
-  [/^\/admin/, '管理后台'],
-  [/^\/history/, '历史'],
+  [/^\/channel\//, 'ui.60558edc'],
+  [/^\/following/, 'ui.9e6aba5b'],
+  [/^\/player\/\d+/, 'ui.ab904fb9'],
+  [/^\/notes\/\d+/, 'ui.ec4da261'],
+  [/^\/notes/, 'ui.ec4da261'],
+  [/^\/drive/, 'ui.4381cca4'],
+  [/^\/vocab/, 'ui.4303a829'],
+  [/^\/settings/, 'ui.3cb0d62f'],
+  [/^\/admin/, 'ui.19402cd4'],
+  [/^\/history/, 'ui.9715900f'],
   [/^\/library/, 'Vid2Note'],
 ]
 
@@ -56,9 +58,9 @@ export function backLabelOf(back: string): string {
   // 频道模式跑在 /workbench?channel=…：文案用创作者名（与频道页顶栏一致），无名才叫「频道」
   if (path === '/workbench') {
     const params = new URLSearchParams(query.split('#')[0])
-    if (params.get('channel')) return params.get('name') || '频道'
-    return '工作台'
+    if (params.get('channel')) return params.get('name') || tr('ui.60558edc')
+    return tr('ui.ceb03c11')
   }
-  for (const [re, label] of PATH_LABELS) if (re.test(path)) return label
-  return '返回'
+  for (const [re, label] of PATH_LABELS) if (re.test(path)) return tr(label)
+  return tr('ui.dbfca2e5')
 }

@@ -19,6 +19,8 @@ import com.vid2note.task.dto.GroupReq;
 import com.vid2note.task.dto.GroupVO;
 import com.vid2note.task.dto.MoveGroupReq;
 import com.vid2note.task.dto.NoteVO;
+import com.vid2note.task.dto.QuickNoteStateReq;
+import com.vid2note.task.dto.QuickNoteStateVO;
 import com.vid2note.task.dto.RegenReq;
 import com.vid2note.task.dto.SetCategoryReq;
 import com.vid2note.task.dto.SetGroupReq;
@@ -51,32 +53,43 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 public class TaskController {
 
     private final TaskService taskService;
+    private final TaskQueryService taskQueryService;
+    private final TaskNoteService taskNoteService;
+    private final TaskCategoryService taskCategoryService;
+    private final TaskGroupService taskGroupService;
     private final TaskSseEmitter sse;
     private final BatchDownloadService batchDownloadService;
     private final com.vid2note.pipeline.SummaryPdfService summaryPdfService;
     private final com.vid2note.file.SignedUrlService signedUrlService;
     private final com.vid2note.config.AppProperties props;
     private final CoverThumbService coverThumbService;
+    private final TaskTranslationService translationService;
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(TaskController.class);
 
-    public TaskController(TaskService taskService, TaskSseEmitter sse, BatchDownloadService batchDownloadService,
+    public TaskController(TaskService taskService, TaskQueryService taskQueryService, TaskNoteService taskNoteService, TaskCategoryService taskCategoryService, TaskGroupService taskGroupService, TaskSseEmitter sse, BatchDownloadService batchDownloadService,
                           com.vid2note.pipeline.SummaryPdfService summaryPdfService,
                           com.vid2note.file.SignedUrlService signedUrlService,
                           com.vid2note.config.AppProperties props,
-                          CoverThumbService coverThumbService) {
+                          CoverThumbService coverThumbService,
+                          TaskTranslationService translationService) {
         this.taskService = taskService;
+        this.taskQueryService = taskQueryService;
+        this.taskNoteService = taskNoteService;
+        this.taskCategoryService = taskCategoryService;
+        this.taskGroupService = taskGroupService;
         this.sse = sse;
         this.batchDownloadService = batchDownloadService;
         this.summaryPdfService = summaryPdfService;
         this.signedUrlService = signedUrlService;
         this.props = props;
         this.coverThumbService = coverThumbService;
+        this.translationService = translationService;
     }
 
     @PostMapping
     public Result<TaskVO> create(@AuthenticationPrincipal LoginUser user,
                                  @Valid @RequestBody CreateTaskReq req) {
-        return Result.ok(taskService.createLinkTask(user, req.url(), req.templateId(), req.groupId(), req.subLang()));
+        return Result.ok(taskService.createLinkTask(user, req.url(), req.templateId(), req.groupId(), req.subLang(), req.skipSummary()));
     }
 
     @GetMapping
@@ -89,10 +102,18 @@ public class TaskController {
                                      // 2026-12-06 设置「工作台显示订阅创作者的任务」（默认关=隐藏）：
                                      // true 时排除 author_id 命中该用户任一订阅创作者的任务。纯显示过滤，不动数据。
                                      @RequestParam(defaultValue = "false") boolean excludeSubscribedCreators,
+                                     // 2026-12-26 设置「工作台显示合集视频的任务」（默认关=隐藏）：
+                                     // true 时排除由订阅合集条目生成的任务（collection_video.task_id 关联）。纯显示过滤，不动数据。
+                                     @RequestParam(defaultValue = "false") boolean excludeCollectionTasks,
+                                     // 2026-12-26 任务来源过滤：工作台普通列表传 manual（只显示普通任务）；
+                                     // 频道模式/笔记页不传 = 不过滤来源
+                                     @RequestParam(required = false) String taskOrigin,
                                      @RequestParam(defaultValue = "1") int page,
                                      @RequestParam(defaultValue = "20") int size) {
-        return Result.ok(taskService.page(user, status, page, size, archived, categoryId, authorId,
-                excludeSubscribedCreators));
+        // 读取自愈：客户端拿到的永远是修好的棋盘（序号服务端权威）；由 TaskGroupService 负责
+        if (page == 1) taskGroupService.normalizeBoardIfNeeded(user.id());
+        return Result.ok(taskQueryService.page(user, new TaskPageQuery(status, page, size,
+                archived, categoryId, authorId, excludeSubscribedCreators, excludeCollectionTasks, taskOrigin)));
     }
 
     /** 分类下拉计数（2026-12-04 #48）：忽略 categoryId 自身聚合，「未分类」单独计数。
@@ -106,8 +127,11 @@ public class TaskController {
                                                                         @RequestParam(required = false) Boolean archived,
                                                                         @RequestParam(required = false) String platforms,
                                                                         @RequestParam(required = false) String authorId,
-                                                                        @RequestParam(defaultValue = "false") boolean excludeSubscribedCreators) {
-        return Result.ok(taskService.categoryCounts(user, status, archived, platforms, authorId, excludeSubscribedCreators));
+                                                                        @RequestParam(defaultValue = "false") boolean excludeSubscribedCreators,
+                                                                        @RequestParam(defaultValue = "false") boolean excludeCollectionTasks,
+                                                                        @RequestParam(required = false) String taskOrigin) {
+        return Result.ok(taskQueryService.categoryCounts(user, new TaskCategoryQuery(status, archived, platforms,
+                authorId, excludeSubscribedCreators, excludeCollectionTasks, taskOrigin)));
     }
 
     /** 存量本地任务封面回填（#49 2026-12-04）：对缺 cover.jpg 的本地任务抽首帧；同步执行、返回回填条数 */
@@ -143,7 +167,7 @@ public class TaskController {
     @PutMapping("/{id}/category")
     public Result<TaskVO> setCategory(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
                                       @RequestBody SetCategoryReq req) {
-        return Result.ok(taskService.setCategory(user, id, req.categoryId()));
+        return Result.ok(taskCategoryService.setCategory(user, id, req.categoryId()));
     }
 
     /** 移入/移出分组（groupId=null → 未分组） */
@@ -152,14 +176,14 @@ public class TaskController {
                                    @RequestBody SetGroupReq req,
                                    @RequestParam(required = false) String scope) {
         // scope（2026-12-06 分组隔离）：缺省=workbench（工作台，老前端行为不变）；notes=笔记页
-        return Result.ok(taskService.setTaskGroup(user, id, req.groupId(), scope));
+        return Result.ok(taskGroupService.setTaskGroup(user, id, req.groupId(), scope));
     }
 
     /** @deprecated 旧版前端整层顺序保存：序号权威已收归服务端，保留端点只为旧页签不报错（写入被忽略） */
     @PutMapping("/board-order")
     public Result<Void> boardOrder(@AuthenticationPrincipal LoginUser user,
                                    @RequestBody BoardOrderReq req) {
-        taskService.saveBoardOrder(user, req.items());
+        taskGroupService.saveBoardOrder(user, req.items());
         return Result.ok(null);
     }
 
@@ -170,7 +194,7 @@ public class TaskController {
     public Result<Void> boardMove(@AuthenticationPrincipal LoginUser user,
                                   @RequestBody BoardMoveReq req,
                                   @RequestParam(required = false) String scope) {
-        taskService.moveBoardCard(user, req, scope);
+        taskGroupService.moveBoardCard(user, req, scope);
         return Result.ok(null);
     }
 
@@ -179,7 +203,7 @@ public class TaskController {
     public Result<Void> boardGroupOrder(@AuthenticationPrincipal LoginUser user,
                                         @RequestBody BoardGroupOrderReq req,
                                         @RequestParam(required = false) String scope) {
-        taskService.saveBoardGroupOrder(user, req.layerGroupId(), req.groupIds(), scope);
+        taskGroupService.saveBoardGroupOrder(user, req.layerGroupId(), req.groupIds(), scope);
         return Result.ok(null);
     }
 
@@ -188,7 +212,7 @@ public class TaskController {
     @GetMapping("/groups")
     public Result<java.util.List<GroupVO>> groups(@AuthenticationPrincipal LoginUser user,
                                                   @RequestParam(required = false) String scope) {
-        return Result.ok(taskService.groups(user, scope));
+        return Result.ok(taskGroupService.groups(user, scope));
     }
 
     /** 创建分组（可同时移入笔记：拖拽卡片合并建组） */
@@ -196,20 +220,20 @@ public class TaskController {
     public Result<GroupVO> createGroup(@AuthenticationPrincipal LoginUser user,
                                        @Valid @RequestBody CreateGroupReq req,
                                        @RequestParam(required = false) String scope) {
-        return Result.ok(taskService.createGroup(user, req.name(), req.taskIds(), req.parentGroupId(), scope));
+        return Result.ok(taskGroupService.createGroup(user, req.name(), req.taskIds(), req.parentGroupId(), scope));
     }
 
     @PutMapping("/groups/{id}")
     public Result<GroupVO> renameGroup(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
                                        @Valid @RequestBody GroupReq req) {
-        return Result.ok(taskService.renameGroup(user, id, req.name()));
+        return Result.ok(taskGroupService.renameGroup(user, id, req.name()));
     }
 
     /** deleteTasks=false 解散（笔记移出到上一层）；=true 真删（组内子分组与笔记一并永久删除） */
     @DeleteMapping("/groups/{id}")
     public Result<Void> deleteGroup(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
                                     @RequestParam(value = "deleteTasks", required = false, defaultValue = "false") boolean deleteTasks) {
-        taskService.deleteGroup(user, id, deleteTasks);
+        taskGroupService.deleteGroup(user, id, deleteTasks);
         return Result.ok(null);
     }
 
@@ -217,38 +241,38 @@ public class TaskController {
     @PostMapping("/groups/{id}/move")
     public Result<GroupVO> moveGroup(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
                                      @RequestBody MoveGroupReq req) {
-        return Result.ok(taskService.moveGroup(user, id, req == null ? null : req.parentGroupId()));
+        return Result.ok(taskGroupService.moveGroup(user, id, req == null ? null : req.parentGroupId()));
     }
 
     /** 文件夹批量建组+归位（上传副本整文件夹上传完成后）：每个文件夹路径映射分组、子文件夹映射子分组，返回归位任务数 */
     @PostMapping("/groups/folder-tree")
     public Result<Integer> assignFolderGroups(@AuthenticationPrincipal LoginUser user,
                                               @Valid @RequestBody com.vid2note.task.dto.GroupFolderTreeReq req) {
-        return Result.ok(taskService.assignFolderGroups(user, req));
+        return Result.ok(taskGroupService.assignFolderGroups(user, req));
     }
 
     // ================= 自定义分类 =================
 
     @GetMapping("/categories")
     public Result<java.util.List<CategoryVO>> categories(@AuthenticationPrincipal LoginUser user) {
-        return Result.ok(taskService.categories(user));
+        return Result.ok(taskCategoryService.categories(user));
     }
 
     @PostMapping("/categories")
     public Result<CategoryVO> createCategory(@AuthenticationPrincipal LoginUser user,
                                              @Valid @RequestBody CategoryReq req) {
-        return Result.ok(taskService.createCategory(user, req.name()));
+        return Result.ok(taskCategoryService.createCategory(user, req.name()));
     }
 
     @PutMapping("/categories/{id}")
     public Result<CategoryVO> renameCategory(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
                                              @Valid @RequestBody CategoryReq req) {
-        return Result.ok(taskService.renameCategory(user, id, req.name()));
+        return Result.ok(taskCategoryService.renameCategory(user, id, req.name()));
     }
 
     @DeleteMapping("/categories/{id}")
     public Result<Void> deleteCategory(@AuthenticationPrincipal LoginUser user, @PathVariable long id) {
-        taskService.deleteCategory(user, id);
+        taskCategoryService.deleteCategory(user, id);
         return Result.ok(null);
     }
 
@@ -326,21 +350,75 @@ public class TaskController {
     /** 随手笔记读取（播放器总结区「随记」/ 字幕页「随手笔记」共用；无内容返回空串） */
     @GetMapping("/{id}/quick-note")
     public Result<String> quickNote(@AuthenticationPrincipal LoginUser user, @PathVariable long id) {
-        return Result.ok(taskService.quickNote(user, id));
+        return Result.ok(taskNoteService.quickNote(user, id));
     }
 
-    /** 随手笔记保存（Markdown 整篇覆盖；空内容=删除，笔记页不再收录） */
+    /** 随手笔记保存（Markdown 整篇覆盖；兼容旧调用，空内容=删除） */
     @PutMapping("/{id}/quick-note")
     public Result<String> saveQuickNote(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
                                         @RequestBody QuickNoteReq req) {
-        return Result.ok(taskService.saveQuickNote(user, id, req == null ? null : req.content()));
+        return Result.ok(taskNoteService.saveQuickNote(user, id, req == null ? null : req.content()));
     }
 
-    /** 总结编辑保存：整篇覆盖 summary.md 并本地重解析导图（响应携带新导图树，前端即时同步） */
+    /** 随手笔记自动保存状态（正文 + 内容版本号） */
+    @GetMapping("/{id}/quick-note/state")
+    public Result<QuickNoteStateVO> quickNoteState(@AuthenticationPrincipal LoginUser user, @PathVariable long id) {
+        return Result.ok(taskNoteService.quickNoteState(user, id));
+    }
+
+    /** 随手笔记自动保存（带版本冲突检测；空内容写空草稿不删产物，clear=true 才清空删除） */
+    @PutMapping("/{id}/quick-note/state")
+    public Result<QuickNoteStateVO> saveQuickNoteState(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
+                                                       @RequestBody QuickNoteStateReq req) {
+        String content = req == null ? null : req.content();
+        String baseRevision = req == null ? null : req.baseRevision();
+        boolean clear = req != null && Boolean.TRUE.equals(req.clear());
+        return Result.ok(taskNoteService.saveQuickNoteAuto(user, id, content, baseRevision, clear));
+    }
+
+    /** 总结编辑保存：整篇覆盖 summary.md 并本地重解析导图（响应携带新导图树 + 版本号） */
     @PutMapping("/{id}/summary")
     public Result<SummarySavedVO> saveSummary(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
                                               @RequestBody SummarySaveReq req) {
-        return Result.ok(taskService.saveSummary(user, id, req == null ? null : req.md()));
+        String md = req == null ? null : req.md();
+        boolean snapshot = req == null || req.snapshot() == null || req.snapshot();
+        String baseRevision = req == null ? null : req.baseRevision();
+        return Result.ok(taskService.saveSummary(user, id, md, snapshot, baseRevision));
+    }
+
+    /** 翻译总结为指定第一/第二语言（lang 缺省兼容旧调用=第二语言；同语言已缓存/目标==源语言不重复请求） */
+    @PostMapping("/{id}/summary/translate")
+    public Result<com.vid2note.task.dto.TranslationStateVO> translateSummary(
+            @AuthenticationPrincipal LoginUser user, @PathVariable long id,
+            @RequestBody(required = false) com.vid2note.task.dto.TranslationTranslateReq req) {
+        return Result.ok(translationService.translateSummary(user, id, req == null ? null : req.lang()));
+    }
+
+    /** 保存总结译文编辑（lang 定位语言版本；自动保存 + 版本冲突保护） */
+    @PutMapping("/{id}/summary/translation")
+    public Result<com.vid2note.task.dto.TranslationStateVO> saveSummaryTranslation(
+            @AuthenticationPrincipal LoginUser user, @PathVariable long id,
+            @RequestBody(required = false) com.vid2note.task.dto.TranslationSaveReq req) {
+        return Result.ok(translationService.saveSummaryTranslation(user, id,
+                req == null ? null : req.md(), req == null ? null : req.baseRevision(),
+                req == null ? null : req.lang()));
+    }
+
+    /** 同步总结原文/译文（side/lang 定位方向与语言版本；单侧改动增量翻译改动块；两侧都改冲突返回 conflict=true 由前端弹窗选边） */
+    @PostMapping("/{id}/summary/translation/sync")
+    public Result<com.vid2note.task.dto.TranslationSyncVO> syncSummaryTranslation(
+            @AuthenticationPrincipal LoginUser user, @PathVariable long id,
+            @RequestBody(required = false) com.vid2note.task.dto.TranslationSyncReq req) {
+        return Result.ok(translationService.syncSummary(user, id,
+                req == null ? null : req.side(), req == null ? null : req.lang()));
+    }
+
+    /** 翻译导图为指定第一/第二语言（lang 缺省兼容旧调用=第二语言；节点文字全翻、结构/层级/t 不变） */
+    @PostMapping("/{id}/map/translate")
+    public Result<com.vid2note.task.dto.TranslationStateVO> translateMap(
+            @AuthenticationPrincipal LoginUser user, @PathVariable long id,
+            @RequestBody(required = false) com.vid2note.task.dto.TranslationTranslateReq req) {
+        return Result.ok(translationService.translateMap(user, id, req == null ? null : req.lang()));
     }
 
     /**

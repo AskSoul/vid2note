@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Loading, Star, StarFilled } from '@element-plus/icons-vue'
@@ -130,12 +131,12 @@ async function doSubscribe() {
     subs.value = [...subs.value, sub]
     ElMessage.success(
       backfill > 0
-        ? `已订阅「${props.note.authorName || creatorUid.value}」并回填最近 ${backfill} 条`
-        : `已订阅「${props.note.authorName || creatorUid.value}」`,
+        ? tr('player.3672e8fc', [props.note.authorName || creatorUid.value, backfill])
+        : tr('player.b3e365c7', [props.note.authorName || creatorUid.value]),
     )
   } catch (e) {
     // 并发/跨页签已订阅时后端回「已经关注过这个创作者了」——按已订阅处理，顺手刷新列表
-    const msg = e instanceof Error ? e.message : '订阅失败'
+    const msg = e instanceof Error ? e.message : tr('player.45e0b01b')
     if (msg.includes('已经关注过')) {
       ElMessage.info(msg)
       await loadSubs()
@@ -155,11 +156,11 @@ async function doSubscribe() {
   <div class="tab-scroll info-pane" data-select-scope>
     <div class="info-card">
       <div class="info-row">
-        <span class="info-label">视频名称</span>
+        <span class="info-label">{{ $t('player.72029594') }}</span>
         <span class="info-value info-title" :title="note.title || ''">{{ note.title || '—' }}</span>
       </div>
       <div class="info-row">
-        <span class="info-label">作者</span>
+        <span class="info-label">{{ $t('player.a0477e97') }}</span>
         <span class="info-value info-author">
           <span class="info-author-text">
             <a
@@ -168,10 +169,10 @@ async function doSubscribe() {
               :href="authorHomeUrl"
               target="_blank"
               rel="noopener"
-              :title="`在 ${platformLabel} 打开「${note.authorName}」的主页`"
+              :title="$t('player.0e8a2015', [platformLabel, note.authorName])"
             >{{ note.authorName }}</a>
             <template v-else>{{ note.authorName || '—' }}</template>
-            <span v-if="note.authorName && note.authorId && note.platform !== 'local'" class="info-sub">（{{ note.platform }} · {{ note.authorId }}）</span>
+            <span v-if="note.authorName && note.authorId && note.platform !== 'local'" class="info-sub">{{ $t('common.punct.lparen') }}{{ note.platform }} · {{ note.authorId }}{{ $t('common.punct.rparen') }}</span>
           </span>
           <!-- 订阅入口（2026-12-06）：仅 B站 / YouTube 且能定位创作者时出现；已订阅显示稳态文案 -->
           <button
@@ -180,32 +181,32 @@ async function doSubscribe() {
             class="info-sub-btn"
             :class="{ on: subscribed }"
             :disabled="subscribed || subscribing"
-            :title="subscribed ? '已订阅该创作者' : '订阅该视频的创作者（进订阅页即可查看更新）'"
+            :title="subscribed ? $t('player.7c8da695') : $t('player.d3e52ced')"
             @click="doSubscribe"
           >
             <el-icon v-if="subscribing" class="is-loading"><Loading /></el-icon>
             <el-icon v-else><component :is="subscribed ? StarFilled : Star" /></el-icon>
-            <span>{{ subscribed ? '已订阅' : '订阅' }}</span>
+            <span>{{ subscribed ? $t('player.63e049ba') : $t('player.6a76845d') }}</span>
           </button>
         </span>
       </div>
       <div class="info-row">
-        <span class="info-label">发布时间</span>
+        <span class="info-label">{{ $t('player.aed1fb8e') }}</span>
         <span class="info-value">{{ fmtPublished(note.publishedAt) }}</span>
       </div>
       <div class="info-row">
-        <span class="info-label">平台</span>
+        <span class="info-label">{{ $t('player.e0055e3b') }}</span>
         <span class="info-value">{{ PLATFORM_LABELS[note.platform || ''] || note.platform || '—' }}</span>
       </div>
       <div class="info-row" v-if="note.sourceUrl">
-        <span class="info-label">原始链接</span>
+        <span class="info-label">{{ $t('player.7468b9d3') }}</span>
         <span class="info-value"><a :href="note.sourceUrl" target="_blank" rel="noopener" class="info-link">{{ note.sourceUrl }}</a></span>
       </div>
       <div class="info-desc-wrap">
-        <div class="info-label">视频简介</div>
-        <div class="info-desc" :class="{ collapsed: !descExpanded }">{{ note.description || '—（该平台未提供简介，或为本地文件）' }}</div>
+        <div class="info-label">{{ $t('player.f0125cfd') }}</div>
+        <div class="info-desc" :class="{ collapsed: !descExpanded }">{{ note.description || $t('player.0bc04792') }}</div>
         <button v-if="descLong" class="info-desc-toggle" @click="descExpanded = !descExpanded">
-          {{ descExpanded ? '收起' : '展开全部' }}
+          {{ descExpanded ? $t('player.2ace5a31') : $t('player.7854f25d') }}
         </button>
       </div>
     </div>

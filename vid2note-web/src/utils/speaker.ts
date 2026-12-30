@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 /**
  * 说话人徽标（说话人分离转写）：按说话人编号取确定性颜色（跨组件一致），
  * 8 色循环——同屏说话人一般 ≤4，超过后颜色复用但编号文本仍可区分。
@@ -21,7 +22,7 @@ export function speakerColor(spk: number): { bg: string; fg: string } {
 
 /** 说话人徽标文本：编号 0 起，展示 1 起（与总结文稿「说话人N:」前缀同口径） */
 export function speakerLabel(spk: number): string {
-  return `说话人${spk + 1}`
+  return tr('ui.890a55c7', [spk + 1])
 }
 
 /**

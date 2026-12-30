@@ -53,7 +53,7 @@ export function fmtTs(sec: number): string {
  * - 跳过 Markdown 链接标签（`[3:08](url)` 形态，避免留下死链文本）
  */
 export function stripTsTokens(text: string): string {
-  if (!text || !/[【\[][^】\]]*\d{1,2}:[0-5]\d/.test(text)) return text
+  if (!text || !/[【[][^】\]]*\d{1,2}:[0-5]\d/.test(text)) return text
   // 按代码围栏分段：奇数下标=代码块，原样保留
   const segments = text.split(/(```[\s\S]*?```)/)
   const re = tsFindRe()
@@ -67,6 +67,7 @@ export function stripTsTokens(text: string): string {
       return `\u0000LINK${links.length - 1}\u0000`
     })
     seg = seg.replace(re, '')
+    // eslint-disable-next-line no-control-regex -- 临时占位符含控制字符
     seg = seg.replace(/\u0000LINK(\d+)\u0000/g, (_, n: string) => links[Number(n)])
     // 清理残留格式（不动代码块）
     seg = seg

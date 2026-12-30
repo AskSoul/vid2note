@@ -6,7 +6,7 @@ import com.baomidou.mybatisplus.annotation.TableName;
 
 import java.time.LocalDateTime;
 
-/** 用户自定义总结模板（content 为结构要求文本，拼入总结系统提示词；id=-1 为内置灵活总结，null=默认五段模板） */
+/** 用户自定义总结模板（content 为结构要求文本，拼入总结系统提示词；id=-1 为内置灵活总结，null=标准总结） */
 @TableName("summary_template")
 public class SummaryTemplate {
 

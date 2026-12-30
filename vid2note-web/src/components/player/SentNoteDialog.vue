@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Star, StarFilled } from '@element-plus/icons-vue'
@@ -73,10 +74,10 @@ async function onSave() {
     const content = text.value.trim()
     await saveSentNote(props.taskId, props.sentIdx, content)
     emit('saved', props.sentIdx, content)
-    ElMessage.success(content ? '笔记已保存' : '笔记已删除')
+    ElMessage.success(content ? tr('player.8d1b6062') : tr('player.72d0cb49'))
     model.value = false
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '保存失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('player.04a52eca'))
   } finally {
     saving.value = false
   }
@@ -89,9 +90,9 @@ async function onToggleFav() {
     const fav = await toggleSentFav(props.taskId, props.sentIdx)
     favState.value = fav
     emit('fav', props.sentIdx, fav)
-    ElMessage.success(fav ? '已收藏该句子' : '已取消收藏')
+    ElMessage.success(fav ? tr('player.7f1402f3') : tr('player.070d25b5'))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('player.e63294c6'))
   } finally {
     favBusy.value = false
   }
@@ -104,14 +105,14 @@ async function onToggleFav() {
       :persistent="false"
       ref="dlgEl"
       v-model="model"
-      title="句子笔记"
+      :title="$t('player.ea426e2a')"
       :width="fullPage ? '100%' : '560px'"
       :fullscreen="fullPage"
       class="sent-note-dialog"
     >
     <!-- 右上角关闭 ✕ 左边：全屏 / 还原（窗口最大化式），标题保持与默认标题同款排版 -->
     <template #header>
-      <span class="el-dialog__title" role="heading" aria-level="2">句子笔记</span>
+      <span class="el-dialog__title" role="heading" aria-level="2">{{ $t('player.ea426e2a') }}</span>
       <DialogMaxBtn :full="fullPage" @toggle="fullPage = !fullPage" />
     </template>
     <!-- 拖边缘/四角调整宽高（#22②）：全屏态不渲染（互斥） -->
@@ -122,8 +123,8 @@ async function onToggleFav() {
     </div>
     <div class="sn-mode-bar">
       <div class="sn-mode">
-        <button type="button" :class="{ on: mode === 'edit' }" @click="mode = 'edit'">编辑</button>
-        <button type="button" :class="{ on: mode === 'preview' }" @click="mode = 'preview'">预览</button>
+        <button type="button" :class="{ on: mode === 'edit' }" @click="mode = 'edit'">{{ $t('player.7f5cbad9') }}</button>
+        <button type="button" :class="{ on: mode === 'preview' }" @click="mode = 'preview'">{{ $t('player.2d0438bd') }}</button>
       </div>
     </div>
     <el-input
@@ -133,23 +134,23 @@ async function onToggleFav() {
       :rows="8"
       maxlength="20000"
       :resize="fullPage ? 'none' : 'vertical'"
-      placeholder="写下这句的笔记…（支持 Markdown，保存后记录，直接关闭不保存）"
+      :placeholder="$t('player.e197b370')"
     />
     <div v-else-if="previewHtml" class="sn-preview summary-prose" v-html="previewHtml" />
-    <div v-else class="sn-preview sn-preview-empty">暂无内容（切回「编辑」写下笔记）</div>
+    <div v-else class="sn-preview sn-preview-empty">{{ $t('player.27614789') }}</div>
     <template #footer>
       <div class="sn-footer">
         <button
           class="sn-fav"
           :class="{ on: favState }"
-          :title="favState ? '取消收藏该句子' : '收藏该句子'"
+          :title="favState ? $t('player.5aab9f73') : $t('player.56d4e717')"
           @click="onToggleFav"
         >
           <el-icon :size="18"><StarFilled v-if="favState" /><Star v-else /></el-icon>
-          <span>{{ favState ? '已收藏' : '收藏' }}</span>
+          <span>{{ favState ? $t('player.346b1ea7') : $t('player.18ebd318') }}</span>
         </button>
         <span style="flex: 1" />
-        <el-button type="primary" :loading="saving" @click="onSave">保存</el-button>
+        <el-button type="primary" :loading="saving" @click="onSave">{{ $t('player.4c092f5a') }}</el-button>
       </div>
     </template>
     </el-dialog>

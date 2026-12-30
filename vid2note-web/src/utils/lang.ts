@@ -1,3 +1,4 @@
+import { trMap } from '@/i18n'
 /**
  * 字幕语言工具：视频语言检测（字幕「自动」档与双语副字幕的缺省依据）+ 语言能力矩阵（#38）。
  * 四向判定 zh/en/ja/ko：Han 占比高判中文；假名占比 ≥0.1 判日文（汉字+假名混排，假名是判别性
@@ -9,7 +10,7 @@
 export type SubLang = 'zh' | 'en'
 export type VideoLang = 'zh' | 'en' | 'ja' | 'ko'
 
-export const SUB_LANG_LABEL: Record<SubLang, string> = { zh: '中文', en: '英文' }
+export const SUB_LANG_LABEL: Record<SubLang, string> = trMap({ zh: 'ui.4825102b', en: 'ui.945099c9' })
 
 /** 从字幕文本检测视频语言（抽样前 400 句，阈值与后端 SubtitleI18nService.detectLang 保持一致） */
 export function detectVideoLang(cues: { t: string }[] | null | undefined): VideoLang {

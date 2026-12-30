@@ -1,3 +1,4 @@
+import { trMap } from '@/i18n'
 export interface UserVO {
   id: number
   email: string | null
@@ -41,8 +42,10 @@ export interface TaskVO {
   groupId: number | null
   /** 工作台卡片顺序（null=按创建时间排最前） */
   boardOrder: number | null
-  /** 总结模板：null=默认五段模板，-1=灵活总结，>0=自定义模板 id */
+  /** 总结模板：null=标准总结，-1=灵活总结，>0=自定义模板 id */
   templateId: number | null
+  /** #93：单任务级「不要总结」（true=跳过 AI 总结与导图，保留文稿/词汇） */
+  skipSummary?: boolean
   /** CEFR 难度等级 A1~C2（docs/07 素材难度分级；null=非英文/未评估/样本不足） */
   langLevel: string | null
   /** 素材语言（2026-12-06 工作台语言筛选）：zh/en/ja/ko；null=未检测（无文稿/老任务）。
@@ -67,8 +70,14 @@ export interface TaskVO {
   /** 难度指标原始 JSON（#16 C 组展示层 2026-12-08）：wpm/avgSent/fillerPct/durationMin/bands/
    *  mattr/clauseDensity 等；前端据此算「词汇/语速/听力」三维星级。null=未定级 */
   levelMetrics?: string | null
+  /** 任务来源（2026-12-26）：manual=工作台普通任务 / channel=频道订阅生成 / collection=合集订阅生成 */
+  taskOrigin?: string
   createdAt: string
   updatedAt: string
+  /** 是否已有文稿/总结/导图产物（2026-12-28：有字幕即可打开笔记；右键「继续」判定） */
+  hasCues?: boolean
+  hasSummary?: boolean
+  hasMap?: boolean
 }
 
 export interface CategoryVO {
@@ -139,6 +148,12 @@ export interface HistoryContentVO {
 export interface MapNode {
   content: string
   children?: MapNode[]
+  /** 节点对应视频时间（秒；来自总结时间标记，点击时间戳胶囊跳转） */
+  t?: number
+  /** 根节点元数据：生成来源 llm / parser（旧数据缺失） */
+  source?: 'llm' | 'parser'
+  /** 根节点元数据：生成导图时 summary.md 原文版本号（过期指纹） */
+  sourceSummaryRevision?: string
 }
 
 /** 预生成词汇表词条（VocabStep 产物 vocab.json，转写完成后由 LLM 批量生成，仅英文视频） */
@@ -190,7 +205,7 @@ export interface NoteVO {
   cues: Cue[]
   summaryMd: string | null
   mapTree: MapNode | null
-  /** 生成该笔记所用的总结模板：null=默认五段模板，-1=灵活总结，>0=自定义模板 id */
+  /** 生成该笔记所用的总结模板：null=标准总结，-1=灵活总结，>0=自定义模板 id */
   templateId: number | null
   /** 原始视频来源链接（上传任务为 null） */
   sourceUrl: string | null
@@ -212,11 +227,91 @@ export interface NoteVO {
   description?: string | null
   /** 平台标识（local/bilibili/douyin/…） */
   platform?: string | null
+  /** 总结内容版本号（自动保存冲突检测；试看/无总结时为 null） */
+  summaryRevision?: string | null
+  /** 实际生成总结的方式：full=全文单次 / chunked=分段摘要；旧任务/试看为 null */
+  summaryMode?: 'full' | 'chunked' | null
+  /** 全文单次自动降级为分段摘要的原因：context_length / truncated；未降级/旧任务为 null */
+  summaryFallbackReason?: string | null
+  /** 总结是否基于旧文稿（指纹不匹配；旧任务未知为 false） */
+  summaryStale?: boolean
+  /** 导图是否基于旧总结（指纹不匹配或上游已过期） */
+  mapStale?: boolean
+  /** 导图 LLM 生成失败原因（仅导图缺失时非 null；导图页签失败原因占位） */
+  mapError?: string | null
+  /** 当前是否存在真实总结产物（历史快照回填 summaryMd 时仍为 false；导图重构前判断用） */
+  hasSummary?: boolean
+  /** 翻译状态（#105/#113）：按第一/第二语言分桶的总结/导图译文与同步元数据；试看/预览为 null */
+  translation?: TranslationState | null
 }
 
-/** 总结编辑保存响应：服务端按编辑后的总结本地重解析出的新导图树（前端即时同步，不走 LLM） */
+/** 翻译目标语言码（与第一/第二语言选项一致） */
+export type TranslateLang = 'zh' | 'en' | 'ja' | 'ko'
+
+/** 某目标语言的总结译文版本（#113）：文本/修订号/相对原文的块级同步状态与两侧最后修改时间 */
+export interface SummaryTranslationVersion {
+  lang: string
+  langLabel: string
+  text: string
+  revision: string
+  outOfSync: boolean
+  sourceChanged: boolean
+  transChanged: boolean
+  bothChanged: boolean
+  sourceUpdatedAt: string | null
+  transUpdatedAt: string | null
+}
+
+/** 某目标语言的导图译文版本（#113）：译文树（结构/层级/t 锚点不变）与最近更新时间 */
+export interface MapTranslationVersion {
+  lang: string
+  langLabel: string
+  tree: MapNode
+  revision: string
+  updatedAt: string | null
+}
+
+/**
+ * 翻译状态（#105 2026-12-29；#113 分语言多版本）：
+ * - summarySourceLang/mapSourceLang 为实际检测的源内容语言码（无法识别为 null）；
+ * - summaryVersions/mapVersions 按目标语言分桶，各自独立失效/同步；
+ * - 顶部 lang/langLabel/summaryTrans/... 字段为旧版兼容（后端按第二语言版本下发），新前端只读分桶字段。
+ */
+export interface TranslationState {
+  lang: string
+  langLabel: string
+  summarySourceLang?: string | null
+  mapSourceLang?: string | null
+  summaryVersions?: Record<string, SummaryTranslationVersion>
+  mapVersions?: Record<string, MapTranslationVersion>
+  summaryTrans: string | null
+  summaryTransRevision: string | null
+  summaryOutOfSync: boolean
+  summarySourceChanged: boolean
+  summaryTransChanged: boolean
+  summaryBothChanged: boolean
+  summarySourceUpdatedAt: string | null
+  summaryTransUpdatedAt: string | null
+  mapTransTree: MapNode | null
+  mapTransRevision: string | null
+}
+
+/** 总结原文/译文同步结果：conflict=true 需弹窗选边；synced=true 时 summaryMd 为同步后的原文 */
+export interface SummarySyncResult {
+  conflict: boolean
+  synced: boolean
+  side: 'source' | 'translation' | null
+  summaryMd: string | null
+  summaryRevision: string | null
+  translation: TranslationState
+}
+
+/** 总结编辑保存响应：保留的现有导图树（不自动重建）+ 版本号 + 导图是否待更新 + 最新翻译状态 */
 export interface SummarySavedVO {
   mapTree: MapNode | null
+  revision?: string
+  mapStale?: boolean
+  translation?: TranslationState | null
 }
 
 export interface TaskProgressEvent {
@@ -258,8 +353,10 @@ export interface SettingsVO {
   dictProvider: 'llm' | 'youdao' | 'baidu'
   hasYoudao: boolean
   hasBaidu: boolean
-  /** 学习模式：母语（zh/en/ja/ko，NULL=zh） */
+  /** 学习模式：第一语言（zh/en/ja/ko，NULL=zh；AI 讲解与默认总结输出） */
   learnNativeLang: 'zh' | 'en' | 'ja' | 'ko' | null
+  /** 第二语言（2026-12-28 #105）：仅用于总结/导图翻译目标语言（默认 en，与第一语言不同） */
+  learnSecondLang: 'zh' | 'en' | 'ja' | 'ko' | null
   /** 学习模式：单句复读遍数（NULL/0=手动停止，1-9=复读 N 遍后自动下一句） */
   learnRepeatCount: number | null
   /** 学习模式：单句复读完后的停顿秒数（NULL/0=无停顿，0-30） */
@@ -280,6 +377,12 @@ export interface SettingsVO {
   bilingualSubAuto: boolean
   /** 总结定位时间戳格式：point=单点 [12:34]（默认）/ range=时间段 [12:34-13:20] */
   summaryTsMode: 'point' | 'range'
+  /** 总结方式（2026-12-28）：full=全文单次（默认）/ chunked=分段摘要 */
+  summaryMode?: 'full' | 'chunked'
+  /** 总结/导图默认语言（2026-12-28 #105）：false（默认）=第一语言，true=视频语言 */
+  summaryVideoLanguageDefault?: boolean
+  /** 翻译同步（#105）：原文与译文同时修改时自动按最后修改侧同步（默认 false=弹窗选择） */
+  translationAutoSync?: boolean
   /** 重新生成文稿时清空该视频的句子收藏与笔记：true=清空（默认），false=保留（按时间重映射） */
   regenClearLearn: boolean
   /** 清空收藏/笔记前弹确认提示：true=有收藏/笔记时提示（默认），false=直接清空 */
@@ -298,6 +401,10 @@ export interface SettingsVO {
   aiPersona: string | null
   /** 关注回填条数（#47，默认 10） */
   followBackfill: number
+  /** AI 助手名称（2026-12-18，默认 Vino） */
+  aiName: string
+  /** 空会话推荐问题（2026-12-18，默认单条；按顺序显示最多 3 条） */
+  aiSuggestions: string[]
 }
 
 /** 用户自配供应商（大模型 / 语音识别）；apiKey 只回尾 4 位掩码 */
@@ -340,26 +447,26 @@ export const PROCESSING_STATUSES: TaskStatus[] = [
   'MINDMAPPING',
 ]
 
-export const STATUS_LABELS: Record<string, string> = {
-  PENDING: '排队中',
-  DOWNLOADING: '下载中',
-  TRANSCRIBING: '转写中',
-  SUMMARIZING: '总结中',
-  MINDMAPPING: '生成导图中',
-  DONE: '已完成',
-  FAILED: '失败',
-  DELETED: '已删除',
-}
+export const STATUS_LABELS: Record<string, string> = trMap({
+  PENDING: 'ui.ce238edb',
+  DOWNLOADING: 'ui.dfc41249',
+  TRANSCRIBING: 'ui.cf1d0ed3',
+  SUMMARIZING: 'ui.b9f456af',
+  MINDMAPPING: 'ui.6d90505d',
+  DONE: 'ui.4ef3cf5b',
+  FAILED: 'ui.9960add0',
+  DELETED: 'ui.7e3b3b27',
+})
 
-export const PLATFORM_LABELS: Record<string, string> = {
-  bilibili: 'B站',
-  douyin: '抖音',
-  xhs: '小红书',
+export const PLATFORM_LABELS: Record<string, string> = trMap({
+  bilibili: 'ui.f31ab320',
+  douyin: 'ui.cba2bf81',
+  xhs: 'ui.2711bf3c',
   youtube: 'YouTube',
-  wechat_finder: '视频号',
+  wechat_finder: 'ui.1be8e1c6',
   // 精选平台（2026-11-09 双层支持模型；西瓜/快手实测不可用已移除）
-  weibo: '微博',
-  toutiao: '今日头条',
+  weibo: 'ui.adb59842',
+  toutiao: 'ui.f18a4bcd',
   tiktok: 'TikTok',
   vimeo: 'Vimeo',
   twitch: 'Twitch',
@@ -367,8 +474,8 @@ export const PLATFORM_LABELS: Record<string, string> = {
   instagram: 'Instagram',
   facebook: 'Facebook',
   // 通用兜底：yt-dlp 试探通过的未识别站点（实验性支持）
-  generic: '实验性站点',
-  local: '本地上传',
+  generic: 'ui.c50427b0',
+  local: 'ui.d4f7b19c',
   // #87 M2（2026-12-15）：网盘视频生成笔记的任务来源
-  netdisk: '网盘',
-}
+  netdisk: 'ui.4381cca4',
+})

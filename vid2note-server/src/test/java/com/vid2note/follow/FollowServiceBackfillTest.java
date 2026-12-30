@@ -55,8 +55,10 @@ class FollowServiceBackfillTest {
         TaskService taskService = Mockito.mock(TaskService.class);
         BilibiliClient bilibiliClient = Mockito.mock(BilibiliClient.class);
         YtDlpClient ytDlpClient = Mockito.mock(YtDlpClient.class);
-        service = new FollowService(subMapper, videoMapper, listProbe, settingMapper, crypto,
-                taskService, bilibiliClient, ytDlpClient);
+        FollowPlatformSupport platformSupport = new FollowPlatformSupport(settingMapper, crypto);
+        platformSupport.setYtdlpProxyForTest("http://proxy:1");
+        service = new FollowService(subMapper, videoMapper, listProbe, platformSupport,
+                taskService, bilibiliClient, ytDlpClient, Mockito.mock(FollowTaskService.class), new FollowTestTx());
         ReflectionTestUtils.setField(service, "ytdlpProxy", "");
 
         sub = new CreatorSubscription();

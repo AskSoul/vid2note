@@ -3,6 +3,7 @@ package com.vid2note.pipeline;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vid2note.asr.Cue;
+import com.vid2note.common.util.RetrySupport;
 import com.vid2note.llm.LlmClient;
 import com.vid2note.task.SummaryTemplate;
 import com.vid2note.task.SummaryTemplateMapper;
@@ -24,8 +25,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * 步骤4：AI 总结（F6）：OpenAI 兼容协议；长文稿 map-reduce；失败重试 2 次。
- * 模板选择：任务 templateId → 默认五段 / 内置内容总结 / 内置灵活总结 / 用户自定义模板（模板已删则回退默认）。
+ * 步骤4：AI 总结（F6）：OpenAI 兼容协议；失败重试 2 次。
+ * 总结方式（设置 summaryMode）：full=全文单次（默认，整份文稿一次送模型，上下文超限/输出截断自动降级）；
+ * chunked=分段摘要（始终 map-reduce，按 cue 行边界切段 + 相邻段重叠 2 行）。
+ * 模板选择：任务 templateId → 标准总结 / 内置灵活总结 / 用户自定义模板（模板已删则回退标准总结）。
  * 未配置 LLM 时按 F2.3 允许「仅生成文稿」：跳过本步并提示，不判失败。
  */
 @Component
@@ -34,10 +37,53 @@ public class SummarizeStep implements PipelineStep {
 
     private static final Logger log = LoggerFactory.getLogger(SummarizeStep.class);
     private static final int MAX_ATTEMPTS = 3;
+    /** 全文单次输出截断时的 max_tokens 阶梯：首次 null 用厂商默认（避免小输出上限模型直接 400） */
+    private static final Integer[] FULL_MAX_TOKENS_LADDER = {null, 8192, 16384};
+
+    /** 全文单次可降级为分段摘要的原因（写入 summary.meta.json 的 fallbackReason） */
+    enum FallbackReason {
+        CONTEXT_LENGTH("context_length", "文稿超出模型上下文，自动改用分段摘要…"),
+        TRUNCATED("truncated", "全文总结输出被截断，自动改用分段摘要…");
+
+        final String key;
+        final String progressMessage;
+
+        FallbackReason(String key, String progressMessage) {
+            this.key = key;
+            this.progressMessage = progressMessage;
+        }
+    }
+
+    /** 全文单次路径抛出：由 run() 捕获后自动降级 map-reduce */
+    static final class FallbackNeeded extends RuntimeException {
+        final FallbackReason reason;
+
+        FallbackNeeded(FallbackReason reason, Throwable cause) {
+            super(cause == null ? reason.key : cause.getMessage(), cause);
+            this.reason = reason;
+        }
+    }
 
     private final LlmClient llmClient;
     private final SummaryTemplateMapper templateMapper;
     private final ObjectMapper om;
+
+    /** 一次总结运行的产物结果（含全文单次融合输出的导图树，null=未融合或融合导图无效） */
+    private record SummaryOutcome(String summary, String usedMode, String fallbackReason,
+                                  MindmapParser.Node fusedMap) {
+    }
+
+    /** 全文单次融合输出解析结果（summary 必非空；mapTree=null 时由独立 MindmapStep 兜底） */
+    private record FusedResult(String summary, MindmapParser.Node mapTree) {
+    }
+
+    /** 总结提示词与定位/语言开关打包（避免超参数阈值） */
+    private record SummaryRun(String systemPrompt, boolean tsRange, boolean hasSpeakers, String languageRule) {
+    }
+
+    /** 融合输出解析上下文（cues 时间校验 + 文稿指纹 + 时长 + 根标题） */
+    private record FusedParseContext(List<Cue> cues, String cuesRev, double durationSec, String title) {
+    }
 
     public SummarizeStep(LlmClient llmClient,
                          SummaryTemplateMapper templateMapper, ObjectMapper om) {
@@ -53,6 +99,10 @@ public class SummarizeStep implements PipelineStep {
 
     @Override
     public boolean skip(TaskContext ctx) {
+        // 显式重构：只有本次目标包含 summary 才执行（解耦后不再因为产物缺失顺带跑）
+        if (ctx.regenScoped()) {
+            return !ctx.regenWants("summary") || ctx.ops().hasArtifact(TaskArtifact.SUMMARY);
+        }
         // 重新生成总结为显式请求，优先于「仅生成文稿」开关
         return (ctx.noSummary() && !ctx.forceSummary()) || ctx.ops().hasArtifact(TaskArtifact.SUMMARY);
     }
@@ -69,29 +119,22 @@ public class SummarizeStep implements PipelineStep {
 
         ctx.ops().status(TaskStatus.SUMMARIZING, 91, "正在生成总结…");
         List<Cue> cues = readCues(ctx.ops().artifactPath(TaskArtifact.CUES));
-        // 全片只有一个说话人编号时不加「说话人N:」前缀与归属规则（2026-11-04 真机反馈：单人视频满屏
-        // 「说话人1」没有信息量）——与前端徽标同规则：仅存在 ≥2 个不同编号才视为有效分离
-        java.util.Set<Integer> distinctSpks = new java.util.HashSet<>();
-        for (Cue c : cues) {
-            if (c.spk() != null) distinctSpks.add(c.spk());
-        }
-        boolean hasSpeakers = distinctSpks.size() >= 2;
+        boolean hasSpeakers = hasMultipleSpeakers(cues);
         String transcript = buildTranscript(cues, hasSpeakers);
-        String systemPrompt = systemPromptFor(ctx);
+        // 2026-12-28 #105：输出语言规则（第一语言 / 默认视频语言开关；模板明确指定语言时模板优先）
+        String languageRule = SummaryLanguageSupport.outputLanguageRule(ctx.getSetting());
+        String systemPrompt = systemPromptFor(ctx, languageRule);
         if (hasSpeakers) {
             systemPrompt += SummaryPrompts.SPEAKER_RULE;
         }
-        // 总结定位时间戳格式（用户设置：单点 / 时间段），决定提示词要求的时间标记写法
+        // 2026-12-25：去掉按视频时长的字数硬配额，改为原则式目标/篇幅约束（所有模板/自定义模板共用）
+        systemPrompt += "\n\n" + SummaryPrompts.qualityRule();
         boolean tsRange = ctx.summaryTsRange();
 
-        String summary;
-        if (transcript.length() <= SummaryPrompts.LONG_THRESHOLD) {
-            summary = chatWithRetry(ctx, List.of(
-                    LlmClient.ChatMessage.system(systemPrompt),
-                    LlmClient.ChatMessage.user("视频文稿：\n\n" + transcript)));
-        } else {
-            summary = mapReduce(ctx, transcript, systemPrompt, tsRange, hasSpeakers);
-        }
+        SummaryRun run = new SummaryRun(systemPrompt, tsRange, hasSpeakers, languageRule);
+        SummaryOutcome outcome = generateSummary(ctx, cues, transcript, run);
+        // 2026-12-21：清理模型抄进小节标题的「（可选）」标记（提示词已去掉标记，这里对旧覆盖模板/模型惯性兜底）
+        String summary = SummaryPrompts.cleanSummaryOutput(outcome.summary());
 
         Path dir = Path.of(ctx.getTask().getFileDir());
         try {
@@ -100,17 +143,263 @@ public class SummarizeStep implements PipelineStep {
             throw new IllegalStateException("总结写入失败", e);
         }
         ctx.ops().addArtifact(TaskArtifact.SUMMARY, dir.resolve("summary.md").toString());
-        ctx.ops().progress(96, "总结完成");
-        log.info("总结完成: taskId={}, len={}", ctx.taskId(), summary.length());
+        // 过期指纹 + 本次总结方式/降级原因（summary.meta.json，供过期提示与降级提示判定）
+        com.vid2note.task.ArtifactMetaSupport.writeSummaryMeta(
+                dir, ctx.ops().artifactPath(TaskArtifact.CUES), outcome.usedMode(), outcome.fallbackReason());
+        boolean wroteMap = false;
+        if (outcome.fusedMap() != null) {
+            try {
+                MindmapStep.writeMap(ctx, outcome.fusedMap(), om);
+                wroteMap = true;
+            } catch (IOException e) {
+                log.warn("融合导图写盘失败，将由独立导图步骤兜底: taskId={}, {}", ctx.taskId(), e.getMessage());
+            }
+        }
+        ctx.ops().progress(96, wroteMap ? "总结与导图完成" : "总结完成");
+        log.info("总结完成: taskId={}, len={}, mode={}, fallback={}, fusedMap={}",
+                ctx.taskId(), summary.length(), outcome.usedMode(), outcome.fallbackReason(), wroteMap);
+    }
+
+    /** 按总结方式与本次是否需要导图选择路径：分段/非融合走原流程；全文单次且同时需要总结+导图走融合输出 */
+    private SummaryOutcome generateSummary(TaskContext ctx, List<Cue> cues, String transcript, SummaryRun run) {
+        if (ctx.summaryChunked()) {
+            return new SummaryOutcome(mapReduce(ctx, transcript, run.systemPrompt(), run.tsRange(),
+                    run.hasSpeakers(), run.languageRule()), "chunked", null, null);
+        }
+        if (shouldFuseSummaryAndMap(ctx)) {
+            String cuesPath = ctx.ops().artifactPath(TaskArtifact.CUES);
+            String rawCues = com.vid2note.task.ArtifactMetaSupport.readFileString(cuesPath);
+            String cuesRev = com.vid2note.task.ContentRevision.of(rawCues == null ? "" : rawCues);
+            double duration = cues.isEmpty() ? 0 : cues.get(cues.size() - 1).e();
+            try {
+                FusedResult fr = summarizeFused(ctx, cues, transcript, run.systemPrompt(), cuesRev, duration);
+                return new SummaryOutcome(fr.summary(), "full", null, fr.mapTree());
+            } catch (FallbackNeeded fb) {
+                return fallbackToChunked(ctx, transcript, run, fb);
+            }
+        }
+        try {
+            return new SummaryOutcome(summarizeFull(ctx, transcript, run.systemPrompt()), "full", null, null);
+        } catch (FallbackNeeded fb) {
+            return fallbackToChunked(ctx, transcript, run, fb);
+        }
+    }
+
+    private SummaryOutcome fallbackToChunked(TaskContext ctx, String transcript, SummaryRun run, FallbackNeeded fb) {
+        log.warn("全文总结自动降级分段摘要: taskId={}, reason={}, cause={}",
+                ctx.taskId(), fb.reason.key, fb.getMessage());
+        ctx.ops().progress(91, fb.reason.progressMessage);
+        return new SummaryOutcome(mapReduce(ctx, transcript, run.systemPrompt(), run.tsRange(),
+                run.hasSpeakers(), run.languageRule()), "chunked", fb.reason.key, null);
+    }
+
+    /** 全文单次融合条件：非分段摘要 + 本次同时需要总结与导图 + 导图尚未生成（显式只重构导图/只重构总结不融合） */
+    private static boolean shouldFuseSummaryAndMap(TaskContext ctx) {
+        if (ctx.summaryChunked()) {
+            return false;
+        }
+        TaskContext.LlmConfig llm = ctx.getLlm();
+        if (llm == null || !llm.configured()) {
+            return false;
+        }
+        if (!ctx.ops().hasArtifact(TaskArtifact.CUES) || ctx.ops().hasArtifact(TaskArtifact.MAP)) {
+            return false;
+        }
+        if (ctx.regenScoped()) {
+            return ctx.regenWants("mindmap");
+        }
+        return !ctx.noSummary();
+    }
+
+    /** 全文单次融合：一次请求输出总结 + 分隔标记 + 导图 JSON；截断/格式/导图无效按规则保留总结或降级 */
+    private FusedResult summarizeFused(TaskContext ctx, List<Cue> cues, String transcript, String systemPrompt,
+                                       String cuesRev, double durationSec) {
+        TaskContext.LlmConfig llm = ctx.getLlm();
+        List<LlmClient.ChatMessage> messages = List.of(
+                LlmClient.ChatMessage.system(systemPrompt + "\n\n" + MindmapPrompts.fusedMapRule()),
+                LlmClient.ChatMessage.user("视频文稿：\n\n" + transcript));
+        boolean noThinking = llm.noThinking();
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            ctx.checkCancelled();
+            try {
+                FusedParseContext parseCtx = new FusedParseContext(cues, cuesRev, durationSec, ctx.getTask().getTitle());
+                return runFusedLadder(ctx, messages, noThinking, transcript.length(), parseCtx);
+            } catch (FallbackNeeded fb) {
+                throw fb;
+            } catch (RuntimeException e) {
+                last = e;
+                log.warn("LLM 调用失败（第 {} 次）: taskId={}, {}", attempt, ctx.taskId(), e.getMessage());
+                if (noThinking) {
+                    noThinking = false;
+                    log.info("已回退为默认模式（禁思考参数可能不被模型支持）: taskId={}", ctx.taskId());
+                    continue;
+                }
+                if (RetrySupport.hasMoreAttempts(attempt, MAX_ATTEMPTS)) {
+                    backoff(attempt);
+                }
+            }
+        }
+        throw last;
+    }
+
+    /** 融合输出 max_tokens 按文稿长度估算（总结+导图），保留提升/截断检测；末档 null 兼容不接受显式上限的模型 */
+    private FusedResult runFusedLadder(TaskContext ctx, List<LlmClient.ChatMessage> messages, boolean noThinking,
+                                       int transcriptChars, FusedParseContext parseCtx) {
+        TaskContext.LlmConfig llm = ctx.getLlm();
+        for (Integer maxTokens : fusedLadder(estimateFusedMaxTokens(transcriptChars))) {
+            ctx.checkCancelled();
+            LlmClient.ChatOutcome out;
+            try {
+                out = llmClient.chatDetailed(llm.baseUrl(), llm.apiKey(), llm.model(), messages, maxTokens, noThinking);
+            } catch (RuntimeException e) {
+                String msg = e.getMessage();
+                if (SummaryFallbackSupport.isContextOverflow(msg)) {
+                    throw new FallbackNeeded(FallbackReason.CONTEXT_LENGTH, e);
+                }
+                if (maxTokens != null && SummaryFallbackSupport.isMaxTokensParamError(msg)) {
+                    log.warn("融合输出 max_tokens 参数错误，尝试下一档: taskId={}, maxTokens={}",
+                            ctx.taskId(), maxTokens);
+                    continue;
+                }
+                throw e;
+            }
+            FusedResult parsed = parseFused(out.content(), out.truncated(), parseCtx);
+            if (parsed != null) {
+                return parsed;
+            }
+            log.warn("融合输出被截断且总结不完整(finish_reason=length): taskId={}, maxTokens={}",
+                    ctx.taskId(), maxTokens);
+        }
+        throw new FallbackNeeded(FallbackReason.TRUNCATED, null);
+    }
+
+    /** 融合输出 max_tokens 估算：约 0.75×文稿字符数 + 2048，钳 4096~32768 */
+    static int estimateFusedMaxTokens(int transcriptChars) {
+        long est = Math.round(transcriptChars * 0.75) + 2048;
+        return (int) Math.max(4096, Math.min(32768, est));
+    }
+
+    private static Integer[] fusedLadder(int estimate) {
+        List<Integer> ladder = new ArrayList<>();
+        ladder.add(estimate);
+        int raised = Math.min(32768, Math.max(8192, estimate * 2));
+        if (!ladder.contains(raised)) {
+            ladder.add(raised);
+        }
+        ladder.add(null);
+        return ladder.toArray(new Integer[0]);
+    }
+
+    /**
+     * 解析融合输出：分隔标记前为总结 Markdown，之后为导图 JSON。
+     * 总结完整（截断但分隔标记前非空、或无分隔标记且未截断的非空输出）时保留总结、导图返回 null 由独立步骤兜底；
+     * 返回 null 表示总结不完整（被截断且无完整总结），由调用方提额重试/降级分段。
+     */
+    private static FusedResult parseFused(String content, boolean truncated, FusedParseContext pc) {
+        String raw = content == null ? "" : content;
+        int idx = raw.indexOf(MindmapPrompts.FUSED_MAP_DELIMITER);
+        if (truncated) {
+            if (idx < 0) {
+                return null;
+            }
+            String summaryPart = raw.substring(0, idx).strip();
+            return summaryPart.isEmpty() ? null : new FusedResult(summaryPart, null);
+        }
+        if (idx < 0) {
+            String summary = raw.strip();
+            return summary.isEmpty() ? null : new FusedResult(summary, null);
+        }
+        String summaryPart = raw.substring(0, idx).strip();
+        if (summaryPart.isEmpty()) {
+            return null;
+        }
+        String mapRaw = raw.substring(idx + MindmapPrompts.FUSED_MAP_DELIMITER.length()).strip();
+        MindmapParser.Node tree = MindmapOutlineParser.parse(mapRaw, pc.title(), pc.cuesRev(), pc.durationSec());
+        if (tree != null) {
+            tree = MindmapTimeGrounder.ground(tree, pc.cues(), pc.durationSec());
+        }
+        return new FusedResult(summaryPart, tree);
+    }
+
+    /** 全文单次总结：整份带时间戳文稿一次送模型（不切段）；瞬态错误重试，截断提额，上下文/截断降级 */
+    private String summarizeFull(TaskContext ctx, String transcript, String systemPrompt) {
+        List<LlmClient.ChatMessage> messages = List.of(
+                LlmClient.ChatMessage.system(systemPrompt),
+                LlmClient.ChatMessage.user("视频文稿：\n\n" + transcript));
+        boolean noThinking = ctx.getLlm().noThinking();
+        RuntimeException last = null;
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            ctx.checkCancelled();
+            try {
+                return runFullLadder(ctx, messages, noThinking);
+            } catch (FallbackNeeded fb) {
+                throw fb;
+            } catch (RuntimeException e) {
+                last = e;
+                log.warn("LLM 调用失败（第 {} 次）: taskId={}, {}", attempt, ctx.taskId(), e.getMessage());
+                if (noThinking) {
+                    noThinking = false;
+                    log.info("已回退为默认模式（禁思考参数可能不被模型支持）: taskId={}", ctx.taskId());
+                    continue;
+                }
+                if (RetrySupport.hasMoreAttempts(attempt, MAX_ATTEMPTS)) {
+                    backoff(attempt);
+                }
+            }
+        }
+        throw last;
+    }
+
+    /** 全文单次 max_tokens 阶梯：首次 null → 截断后 8192 → 16384；上下文超限/提额参数错误直接降级 */
+    private String runFullLadder(TaskContext ctx, List<LlmClient.ChatMessage> messages, boolean noThinking) {
+        TaskContext.LlmConfig llm = ctx.getLlm();
+        for (Integer maxTokens : FULL_MAX_TOKENS_LADDER) {
+            ctx.checkCancelled();
+            LlmClient.ChatOutcome out;
+            try {
+                out = llmClient.chatDetailed(llm.baseUrl(), llm.apiKey(), llm.model(), messages, maxTokens, noThinking);
+            } catch (RuntimeException e) {
+                String msg = e.getMessage();
+                if (SummaryFallbackSupport.isContextOverflow(msg)) {
+                    throw new FallbackNeeded(FallbackReason.CONTEXT_LENGTH, e);
+                }
+                if (maxTokens != null && SummaryFallbackSupport.isMaxTokensParamError(msg)) {
+                    throw new FallbackNeeded(FallbackReason.TRUNCATED, e);
+                }
+                throw e;
+            }
+            if (!out.truncated()) {
+                return out.content();
+            }
+            log.warn("全文总结输出被截断(finish_reason=length): taskId={}, maxTokens={}", ctx.taskId(), maxTokens);
+        }
+        throw new FallbackNeeded(FallbackReason.TRUNCATED, null);
+    }
+
+    /** 瞬态错误指数退避 2s/8s（包内可见便于单测覆盖重试路径时不实际等待） */
+    void backoff(int attempt) {
+        try {
+            Thread.sleep(RetrySupport.quadraticDelayMs(attempt, 2000L));
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new com.vid2note.common.exception.BizException("处理被中断");
+        }
     }
 
     /** map 阶段并发上限：分段之间完全独立，并行调用 LLM（段数少时按段数） */
     private static final int MAP_PARALLELISM = 4;
 
-    /** 长文稿 map-reduce（F6.3）：每 8k 字分段摘要（并行）→ 汇总成最终总结 */
+    /** 长文稿 map-reduce（F6.3）：每 8k 字分段摘要（并行）→ 汇总成最终总结（map/reduce/批压缩均带输出语言规则） */
     private String mapReduce(TaskContext ctx, String transcript, String systemPrompt, boolean tsRange,
-                             boolean hasSpeakers) {
-        List<String> chunks = splitChunks(transcript, SummaryPrompts.CHUNK_SIZE);
+                             boolean hasSpeakers, String languageRule) {
+        List<TranscriptChunker.Chunk> chunks = TranscriptChunker.split(
+                transcript, SummaryPrompts.CHUNK_SIZE, SummaryPrompts.CHUNK_OVERLAP_LINES);
+        if (chunks.isEmpty()) {
+            return chatWithRetry(ctx, List.of(
+                    LlmClient.ChatMessage.system(systemPrompt),
+                    LlmClient.ChatMessage.user("视频文稿：\n\n" + transcript)));
+        }
         ctx.ops().progress(91, "分段摘要 0/" + chunks.size() + "…");
 
         ExecutorService mapPool = Executors.newFixedThreadPool(
@@ -124,15 +413,11 @@ public class SummarizeStep implements PipelineStep {
             AtomicInteger done = new AtomicInteger();
             List<CompletableFuture<String>> futures = new ArrayList<>();
             for (int i = 0; i < chunks.size(); i++) {
-                int index = i;
+                TranscriptChunker.Chunk chunk = chunks.get(i);
                 futures.add(CompletableFuture.supplyAsync(() -> chatWithRetry(ctx, List.of(
-                        LlmClient.ChatMessage.system(
-                                "你是专业的视频笔记助手。请忠实提炼给定文稿段落的要点，每条以 - 开头，禁止编造。"
-                                        + "每条要点末尾附上该内容在本段中对应的时间标记（"
-                                        + (tsRange ? "格式 [起始-结束] 或 [时:分:秒-时:分:秒]" : "格式 [分:秒] 或 [时:分:秒]")
-                                        + "，只取文稿行首的时间标记，不得编造）。"
-                                        + (hasSpeakers ? "\n要点中涉及不同发言人的观点时，注明是哪位发言人（按文稿行首的「说话人N:」标记）。" : "")),
-                        LlmClient.ChatMessage.user(SummaryPrompts.chunkUserPrompt(index + 1, chunks.size(), chunks.get(index), tsRange)))),
+                        LlmClient.ChatMessage.system(SummaryPrompts.chunkSystemPrompt(tsRange, hasSpeakers, languageRule)),
+                        LlmClient.ChatMessage.user(SummaryPrompts.chunkUserPrompt(
+                                chunk.index(), chunk.total(), chunk.startLabel(), chunk.endLabel(), chunk.text(), tsRange)))),
                         mapPool).thenApply(part -> {
                             int d = done.incrementAndGet();
                             ctx.ops().progress(91 + (int) (4.0 * d / chunks.size()),
@@ -166,10 +451,10 @@ public class SummarizeStep implements PipelineStep {
         for (int b = 0; b < batches.size(); b++) {
             ctx.ops().progress(95, "要点压缩 " + (b + 1) + "/" + batches.size() + "…");
             compressed.add(chatWithRetry(ctx, List.of(
-                    LlmClient.ChatMessage.system(REDUCE_COMPRESS_SYSTEM),
+                    LlmClient.ChatMessage.system(SummaryPrompts.reduceCompressSystem(languageRule)),
                     LlmClient.ChatMessage.user("以下是长视频分段要点汇总的第 " + (b + 1) + "/" + batches.size()
-                            + " 批。请压缩为更精炼的要点列表（每条以 - 开头，合并同主题，"
-                            + "保留每条要点末尾的时间标记原样，禁止编造，压缩到原文的 1/3 以内）：\n\n" + batches.get(b)))));
+                            + " 批。请整理为精炼的要点提纲（保留原要点的主题分组/标题层级，主题内以 - 列出要点；合并同主题、删除次要细节和重复项，保留重要结论与关键依据；"
+                            + "有几条重要的就写几条，不预设条数，不把多级主题压平成单层列表；保留每条要点末尾的时间标记原样，禁止编造）：\n\n" + batches.get(b)))));
         }
         StringBuilder reduced = new StringBuilder();
         for (int b = 0; b < compressed.size(); b++) {
@@ -186,34 +471,28 @@ public class SummarizeStep implements PipelineStep {
     private static final int REDUCE_INPUT_LIMIT = 24_000;
     private static final int REDUCE_BATCH_CHARS = 12_000;
 
-    /** 批内要点压缩提示（#15 分层 reduce）：保留时间标记原样，只输出要点列表 */
-    private static final String REDUCE_COMPRESS_SYSTEM = "你是专业的视频笔记助手。把给定的一批视频分段要点压缩为更精炼的要点列表：每条以 - 开头，合并同主题条目，逐条保留末尾的时间标记（原样照抄，不得改动或编造时间），只输出要点列表本身，禁止任何其他文字。";
-
     /**
      * 按任务模板决定总结系统提示词：
-     * templateId=-1 → 内置灵活总结；-2 → 内置内容总结；>0 → 用户自定义模板（拼接基础约束）；
-     * null/模板已删 → 默认五段模板。
-     * 内置三种模板的结构文案可被用户在设置→总结模板中修改（存 user_setting，NULL=内置文案）；
+     * templateId=-1 → 内置灵活总结；>0 → 用户自定义模板（拼接基础约束）；
+     * null/模板已删/已下线(-2/-3) → 标准总结。
+     * 内置两种模板的结构文案可被用户在设置→总结模板中修改（存 user_setting，NULL=内置文案）；
      * tsRange=总结定位时间戳格式（用户设置，单点/时间段），由 SummaryPrompts 统一拼接在提示词末尾。
      */
-    private String systemPromptFor(TaskContext ctx) {
+    private String systemPromptFor(TaskContext ctx, String languageRule) {
         boolean tsRange = ctx.summaryTsRange();
         Long tid = ctx.getTask().getTemplateId();
         if (tid != null && tid == SummaryPrompts.FLEXIBLE_TEMPLATE_ID) {
-            return SummaryPrompts.flexibleSystem(ctx.summaryFlexibleTpl(), tsRange);
-        }
-        if (tid != null && tid == SummaryPrompts.CONTENT_TEMPLATE_ID) {
-            return SummaryPrompts.contentSystem(ctx.summaryContentTpl(), tsRange);
+            return SummaryPrompts.flexibleSystem(ctx.summaryFlexibleTpl(), tsRange, languageRule);
         }
         if (tid != null && tid > 0) {
             SummaryTemplate t = templateMapper.selectById(tid);
             if (t != null && t.getUserId().equals(ctx.getTask().getUserId()) && t.getContent() != null
                     && !t.getContent().isBlank()) {
-                return SummaryPrompts.customSystem(t.getContent(), tsRange);
+                return SummaryPrompts.customSystem(t.getContent(), tsRange, languageRule);
             }
-            log.warn("总结模板不存在或已失效，回退默认模板: taskId={}, templateId={}", ctx.taskId(), tid);
+            log.warn("总结模板不存在或已失效，回退标准总结: taskId={}, templateId={}", ctx.taskId(), tid);
         }
-        return SummaryPrompts.system(ctx.summaryDefaultTpl(), tsRange);
+        return SummaryPrompts.system(ctx.summaryDefaultTpl(), tsRange, languageRule);
     }
 
     /** 按提交顺序收集结果；任一段失败/取消时快速抛出（其余由 shutdownNow 收尾） */
@@ -251,13 +530,8 @@ public class SummarizeStep implements PipelineStep {
                     log.info("已回退为默认模式（禁思考参数可能不被模型支持）: taskId={}", ctx.taskId());
                     continue;
                 }
-                if (attempt < MAX_ATTEMPTS) {
-                    try {
-                        Thread.sleep(2000L * attempt * attempt); // 指数退避 2s/8s
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        throw new com.vid2note.common.exception.BizException("处理被中断");
-                    }
+                if (RetrySupport.hasMoreAttempts(attempt, MAX_ATTEMPTS)) {
+                    backoff(attempt); // 指数退避 2s/8s
                 }
             }
         }
@@ -277,10 +551,19 @@ public class SummarizeStep implements PipelineStep {
         }
     }
 
+    /** 说话人分离有效（≥2 个不同编号）才加「说话人N:」前缀与归属规则（单人视频不加） */
+    static boolean hasMultipleSpeakers(List<Cue> cues) {
+        java.util.Set<Integer> distinctSpks = new java.util.HashSet<>();
+        for (Cue c : cues) {
+            if (c.spk() != null) distinctSpks.add(c.spk());
+        }
+        return distinctSpks.size() >= 2;
+    }
+
     /** 把 cues 拼成提示词用的文稿：每行行首带 [分:秒]（视频 ≥1 小时用 [时:分:秒]）时间标记，
-     *  供模型在总结要点末尾引用（总结定位的时间戳来源）。
+     *  供模型在总结要点/导图节点末尾引用（总结定位与导图时间锚点来源）。
      *  说话人分离有效（≥2 个不同编号）的任务每行还带「说话人N:」前缀，供模型区分不同发言人的观点归属。 */
-    private String buildTranscript(List<Cue> cues, boolean withSpeakers) {
+    static String buildTranscript(List<Cue> cues, boolean withSpeakers) {
         boolean longVideo = !cues.isEmpty() && cues.get(cues.size() - 1).e() >= 3600;
         StringBuilder sb = new StringBuilder();
         for (Cue c : cues) {

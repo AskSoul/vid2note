@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ArrowLeft, CaretBottom, ChatDotRound, Coin, EditPen, Headset, Hide, Star } from '@element-plus/icons-vue'
+import { ArrowLeft, CaretBottom, Coin, EditPen, Headset, Hide, Star } from '@element-plus/icons-vue'
 import AiTextIcon from './AiTextIcon.vue'
 import { learnPrefs, setSentIpa } from '@/stores/learnPrefs'
 import { langCapsOf, type LangCaps } from '@/utils/lang'
@@ -71,40 +71,40 @@ function onWheel(e: WheelEvent) {
   <div ref="barEl" class="learn-tools" :class="{ dark }" @wheel="onWheel">
     <!-- 讲解选句条：替换整条功能区 -->
     <div v-if="pickMode" class="pick-bar">
-      <button class="pb-back" title="返回学习模式功能区（退出选句）" @click="emit('pickExit')">
+      <button class="pb-back" :title="$t('player.6471f85e')" @click="emit('pickExit')">
         <el-icon :size="15"><ArrowLeft /></el-icon>
       </button>
       <span class="pb-hint">
-        选择字幕进行讲解<span class="pb-rule">（点选自动补齐中间句 · 一次最多 10 句）</span>
-        <b v-if="pickCount" class="pb-count">已选 {{ pickCount }}/10</b>
+        {{ $t('player.9825310f') }}<span class="pb-rule">{{ $t('player.2a9587bf') }}</span>
+        <b v-if="pickCount" class="pb-count">{{ $t('player.680bfb22') }} {{ pickCount }}/10</b>
       </span>
       <span style="flex: 1" />
-      <button class="pb-done" :disabled="!pickCount" title="讲解已选句子" @click="emit('explain')">完成</button>
+      <button class="pb-done" :disabled="!pickCount" :title="$t('player.0bc5fc3f')" @click="emit('explain')">{{ $t('player.8bc20e19') }}</button>
     </div>
     <template v-else>
-      <button class="lt" :class="{ on: autoScroll }" title="播放时自动滚动到当前句（同步滚动）" @click="emit('toggleAuto')">
-        <el-icon :size="14"><CaretBottom /></el-icon>自动滚动
+      <button class="lt" :class="{ on: autoScroll }" :title="$t('player.7f092f0b')" @click="emit('toggleAuto')">
+        <el-icon :size="14"><CaretBottom /></el-icon>{{ $t('player.cbbb3669') }}
       </button>
-      <button class="lt" :class="{ on: view === 'favs' }" title="已收藏的句子" @click="emit('view', 'favs')">
-        <el-icon :size="14"><Star /></el-icon>收藏
+      <button class="lt" :class="{ on: view === 'favs' }" :title="$t('player.174a9d29')" @click="emit('view', 'favs')">
+        <el-icon :size="14"><Star /></el-icon>{{ $t('player.18ebd318') }}
       </button>
-      <button class="lt" title="AI 讲解：先点击字幕句子选择（自动补齐中间句 · 最多10句），再点此完成" @click="emit('explain')">
-        <AiTextIcon size="14px" />讲解
+      <button class="lt" :title="$t('player.824ddee8')" @click="emit('explain')">
+        <AiTextIcon size="14px" />{{ $t('player.e190b787') }}
       </button>
-      <button v-if="props.caps.vocab" class="lt" :class="{ on: view === 'vocab' }" title="视频词汇表" @click="emit('view', 'vocab')">
-        <el-icon :size="14"><Coin /></el-icon>词汇
+      <button v-if="props.caps.vocab" class="lt" :class="{ on: view === 'vocab' }" :title="$t('player.3598a566')" @click="emit('view', 'vocab')">
+        <el-icon :size="14"><Coin /></el-icon>{{ $t('player.d3d563ad') }}
       </button>
-      <button v-if="props.caps.cloze" class="lt" :class="{ on: cloze }" title="挖空模式：遮住实义词回忆拼写，点击遮罩揭示；译文行隐藏" @click="emit('toggleCloze')">
-        <el-icon :size="14"><Hide /></el-icon>挖空
+      <button v-if="props.caps.cloze" class="lt" :class="{ on: cloze }" :title="$t('player.94d473c7')" @click="emit('toggleCloze')">
+        <el-icon :size="14"><Hide /></el-icon>{{ $t('player.d7419d5c') }}
       </button>
-      <button v-if="props.caps.dictation" class="lt" :class="{ on: view === 'dict' }" title="听写模式：播放整句 → 打字 → 校验（忽略大小写/标点），错误词标红" @click="emit('view', 'dict')">
-        <el-icon :size="14"><EditPen /></el-icon>听写
+      <button v-if="props.caps.dictation" class="lt" :class="{ on: view === 'dict' }" :title="$t('player.e5d280f9')" @click="emit('view', 'dict')">
+        <el-icon :size="14"><EditPen /></el-icon>{{ $t('player.65b0d5bb') }}
       </button>
-      <button v-if="props.caps.sentIpa" class="lt" :class="{ on: learnPrefs.sentIpa }" title="整句音标：句卡下方显示整句美式音标（生词表词典优先合成，缺词自动省略）" @click="setSentIpa(!learnPrefs.sentIpa)">
-        <el-icon :size="14"><Headset /></el-icon>音标
+      <button v-if="props.caps.sentIpa" class="lt" :class="{ on: learnPrefs.sentIpa }" :title="$t('player.3ac278fb')" @click="setSentIpa(!learnPrefs.sentIpa)">
+        <el-icon :size="14"><Headset /></el-icon>{{ $t('player.9e4dac4b') }}
       </button>
-      <button v-if="canEdit" class="lt" :class="{ on: editMode }" title="编辑字幕（hover 句子点笔形图标）" @click="emit('edit')">
-        <el-icon :size="14"><EditPen /></el-icon>编辑
+      <button v-if="canEdit" class="lt" :class="{ on: editMode }" :title="$t('player.136d393d')" @click="emit('edit')">
+        <el-icon :size="14"><EditPen /></el-icon>{{ $t('player.7f5cbad9') }}
       </button>
     </template>
   </div>

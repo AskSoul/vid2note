@@ -51,7 +51,7 @@ import java.util.zip.ZipInputStream;
 /**
  * Windows 便携版本地 ASR（FunASR）扩展包管理：
  * 下载（镜像可配、sha256 校验、进度/取消）→ 解压到 data/asr/ → 启动 Sidecar 进程 → 自动启用 local ASR 供应商。
- * 也支持上传本地 zip 安装、卸载、手动启动/停止 sidecar；状态供设置→语音识别卡片轮询。
+ * 也支持上传本地 zip 安装、卸载、手动启动/停止 sidecar；状态供设置→供应商卡片轮询。
  * 仅 portable profile 注册；Docker/MySQL 版继续使用 compose 内置 asr-sidecar。
  */
 @Service
@@ -220,13 +220,8 @@ public class PortableAsrExtensionService {
         }
         Process p = sidecarProcess;
         boolean sidecarAlive = (p != null && p.isAlive()) || h.ok();
-        UserProvider local = providerMapper.selectOne(new LambdaQueryWrapper<UserProvider>()
-                .eq(UserProvider::getUserId, LocalUserFilter.LOCAL_USER_ID)
-                .eq(UserProvider::getKind, ProviderService.KIND_ASR)
-                .eq(UserProvider::getPreset, ProviderService.PRESET_LOCAL)
-                .last("LIMIT 1"));
-        boolean localActive = local != null && local.getEnabled() != null && local.getEnabled() == 1;
-        Long localProviderId = local == null ? null : local.getId();
+        boolean localActive = providerService.isLocalAsrActive(LocalUserFilter.LOCAL_USER_ID);
+        Long localProviderId = providerService.localProviderId(LocalUserFilter.LOCAL_USER_ID);
         int pct = cur.equals(STATE_INSTALLED) ? 100 : progress;
         return new StatusVO(true, installed, cur, pct, downloadedBytes, totalBytes,
                 message, error, version, installedBytes, sidecarAlive, h.ok(),
@@ -294,14 +289,14 @@ public class PortableAsrExtensionService {
             if (in != null) {
                 in.close();
             }
-        } catch (Exception ignored) {
+        } catch (Exception ignored) { /* 关闭解压流失败可忽略 */
         }
         try {
             Closeable out = currentZipOut;
             if (out != null) {
                 out.close();
             }
-        } catch (Exception ignored) {
+        } catch (Exception ignored) { /* 关闭解压输出流失败可忽略 */
         }
         return status();
     }
@@ -373,7 +368,7 @@ public class PortableAsrExtensionService {
                     installFromZip(tmpZip, url, expected);
                     try {
                         Files.deleteIfExists(tmpZip);
-                    } catch (Exception ignored) {
+                    } catch (Exception ignored) { /* 删除临时 zip 失败可忽略 */
                     }
                     finishInstall();
                     return;
@@ -386,7 +381,7 @@ public class PortableAsrExtensionService {
                         if (tmpZip != null) {
                             Files.deleteIfExists(tmpZip);
                         }
-                    } catch (Exception ignored) {
+                    } catch (Exception ignored) { /* 清理临时 zip 失败可忽略 */
                     }
                     tmpZip = null;
                 }
@@ -513,7 +508,7 @@ public class PortableAsrExtensionService {
         if (resp.statusCode() / 100 != 2) {
             try {
                 resp.body().close();
-            } catch (Exception ignored) {
+            } catch (Exception ignored) { /* 关闭失败响应体失败可忽略 */
             }
             throw new BizException("下载失败：HTTP " + resp.statusCode());
         }
@@ -522,7 +517,7 @@ public class PortableAsrExtensionService {
         if (totalBytes > MAX_DOWNLOAD_BYTES) {
             try {
                 resp.body().close();
-            } catch (Exception ignored) {
+            } catch (Exception ignored) { /* 关闭超限响应体失败可忽略 */
             }
             throw new BizException("扩展包过大（超过 4GB 上限）");
         }
@@ -598,7 +593,7 @@ public class PortableAsrExtensionService {
             Files.createDirectories(asrDir.getParent());
             try {
                 Files.move(manifestDir, asrDir, StandardCopyOption.ATOMIC_MOVE);
-            } catch (Exception e) {
+            } catch (Exception e) { /* 不支持原子移动时回退普通移动 */
                 Files.move(manifestDir, asrDir);
             }
             Map<String, Object> meta = new LinkedHashMap<>();
@@ -766,7 +761,7 @@ public class PortableAsrExtensionService {
                 p.descendants().forEach(ph -> {
                     try {
                         ph.destroy();
-                    } catch (Exception ignored) {
+                    } catch (Exception ignored) { /* 停止旧进程前清理失败可忽略 */
                     }
                 });
                 p.destroy();
@@ -774,19 +769,19 @@ public class PortableAsrExtensionService {
                     p.descendants().forEach(ph -> {
                         try {
                             ph.destroyForcibly();
-                        } catch (Exception ignored) {
+                        } catch (Exception ignored) { /* 强制停止旧进程失败可忽略 */
                         }
                     });
                     p.destroyForcibly();
                     p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
                 }
-            } catch (Exception ignored) {
+            } catch (Exception ignored) { /* 等待旧进程退出超时可忽略 */
             }
         }
         killStaleSidecarPid();
         try {
             Files.deleteIfExists(asrDir.resolve("sidecar.pid"));
-        } catch (Exception ignored) {
+        } catch (Exception ignored) { /* 删除 sidecar.pid 失败可忽略 */
         }
     }
 
@@ -807,26 +802,26 @@ public class PortableAsrExtensionService {
                         ph.descendants().forEach(d -> {
                             try {
                                 d.destroyForcibly();
-                            } catch (Exception ignored) {
+                            } catch (Exception ignored) { /* 停止 sidecar 进程失败可忽略 */
                             }
                         });
                         ph.destroy();
                         try {
                             ph.onExit().get(2, java.util.concurrent.TimeUnit.SECONDS);
-                        } catch (Exception ignored) {
+                        } catch (Exception ignored) { /* 等待 sidecar 退出超时可忽略 */
                         }
                         if (ph.isAlive()) {
                             ph.destroyForcibly();
                         }
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ignored) { /* 等待进程退出中断可忽略 */
                 }
             });
-        } catch (Exception ignored) {
+        } catch (Exception ignored) { /* 清理旧进程句柄失败可忽略 */
         }
         try {
             Files.deleteIfExists(pidFile);
-        } catch (Exception ignored) {
+        } catch (Exception ignored) { /* 删除 pid 文件失败可忽略 */
         }
     }
 
@@ -845,7 +840,7 @@ public class PortableAsrExtensionService {
                     n.path("model_loaded").asBoolean(false),
                     n.path("stub").asBoolean(false),
                     n.path("device").asText(null));
-        } catch (Exception e) {
+        } catch (Exception e) { /* 健康检查解析失败返回 down */
             return HealthInfo.down();
         }
     }
@@ -899,7 +894,7 @@ public class PortableAsrExtensionService {
             if (parent != null && Files.isDirectory(parent)) {
                 return parent;
             }
-        } catch (Exception ignored) {
+        } catch (Exception ignored) { /* 目录扫描失败回退上级 bin 目录 */
         }
         Path fallback = dataDir.getParent() == null ? null : dataDir.getParent().resolve("bin");
         return fallback != null && Files.isDirectory(fallback) ? fallback : null;
@@ -919,7 +914,7 @@ public class PortableAsrExtensionService {
             JsonNode m = om.readTree(Files.readString(marker, StandardCharsets.UTF_8));
             version = m.path("version").asText(null);
             installedBytes = m.path("installedBytes").asLong(0);
-        } catch (Exception ignored) {
+        } catch (Exception ignored) { log.debug("读取扩展包 manifest 失败: {}", ignored.getClass().getSimpleName());
         }
     }
 
@@ -932,7 +927,7 @@ public class PortableAsrExtensionService {
                 String n = p.getFileName().toString();
                 return n.startsWith("asr-download-") || n.startsWith("asr-upload-") || n.startsWith("asr-extract-");
             }).forEach(p -> deleteTreeWithRetry(p));
-        } catch (Exception ignored) {
+        } catch (Exception ignored) { /* 清理临时下载目录失败可忽略 */
         }
     }
 
@@ -944,7 +939,7 @@ public class PortableAsrExtensionService {
         try {
             int p = URI.create(base).getPort();
             return p > 0 ? p : 8800;
-        } catch (Exception e) {
+        } catch (Exception e) { log.debug("解析 Sidecar 端口失败，回退默认 8800: {}", e.getClass().getSimpleName());
             return 8800;
         }
     }
@@ -979,7 +974,7 @@ public class PortableAsrExtensionService {
         if (p != null) {
             try {
                 Files.deleteIfExists(p);
-            } catch (Exception ignored) {
+            } catch (Exception ignored) { /* 删除临时文件失败可忽略 */
             }
         }
     }
@@ -992,7 +987,7 @@ public class PortableAsrExtensionService {
             try {
                 deleteTree(dir);
                 return;
-            } catch (Exception e) {
+            } catch (Exception e) { /* 删除目录失败稍后重试 */
                 try {
                     Thread.sleep(250);
                 } catch (InterruptedException ie) {

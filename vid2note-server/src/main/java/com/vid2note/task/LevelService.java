@@ -6,7 +6,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vid2note.asr.Cue;
-import com.vid2note.learn.DictLibraryService.RankRow;
+import com.vid2note.learn.DictSqliteSupport.RankRow;
 import com.vid2note.learn.JaText;
 import com.vid2note.learn.JlptLexicon;
 import com.vid2note.learn.SubtitleI18nService;
@@ -376,7 +376,7 @@ public class LevelService {
         String metricsJson;
         try {
             metricsJson = om.writeValueAsString(metrics);
-        } catch (Exception e) {
+        } catch (Exception e) { log.debug("序列化等级指标失败，按空指标处理: {}", e.getClass().getSimpleName());
             metricsJson = null;
         }
         return new LevelOutcome(lang, level, metricsJson);
@@ -468,7 +468,7 @@ public class LevelService {
         String metricsJson;
         try {
             metricsJson = om.writeValueAsString(metrics);
-        } catch (Exception e) {
+        } catch (Exception e) { log.debug("序列化等级指标失败，按空指标处理: {}", e.getClass().getSimpleName());
             metricsJson = null;
         }
         return new LevelOutcome(lang, level, metricsJson);

@@ -1,0 +1,1078 @@
+
+
+/* 快捷键页签：分组行式布局 + kbd 按键块 */
+.sk-group {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--v2n-text-dim, #909399);
+  letter-spacing: 0.05em;
+  margin: 16px 0 2px;
+}
+.sk-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 10px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.sk-row:hover {
+  background: var(--v2n-panel-2, #f5f7fa);
+}
+.sk-row.recording {
+  background: rgba(91, 140, 255, 0.1);
+  outline: 1px solid var(--v2n-accent, #3b82f6);
+}
+.sk-text {
+  flex: 1;
+  min-width: 0;
+}
+.sk-label {
+  font-size: 13.5px;
+  color: var(--v2n-text, #303133);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.sk-tag {
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--v2n-panel-2, #f0f2f5);
+  color: var(--v2n-text-dim, #909399);
+  font-weight: 400;
+}
+.sk-tag.custom {
+  background: rgba(103, 194, 58, 0.15);
+  color: var(--el-color-success, #67c23a);
+}
+.sk-desc {
+  font-size: 12px;
+  color: var(--v2n-text-dim, #909399);
+  margin-top: 2px;
+}
+.sk-key {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  color: var(--v2n-text, #303133);
+  background: var(--v2n-panel-2, #f5f7fa);
+  border: 1px solid var(--v2n-border, #e4e7ed);
+  border-bottom-width: 2px;
+  border-radius: 7px;
+  padding: 5px 12px;
+  min-width: 88px;
+  text-align: center;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sk-key:hover {
+  border-color: var(--v2n-accent, #3b82f6);
+  color: var(--v2n-accent, #3b82f6);
+}
+.sk-row.recording .sk-key {
+  border-color: var(--v2n-accent, #3b82f6);
+  color: var(--v2n-accent, #3b82f6);
+  animation: sk-pulse 1.2s ease-in-out infinite;
+}
+@keyframes sk-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}
+/* 手机端：行距/按键块收紧，标签不换行（板块行 gap 减半、按键块缩窄） */
+@media (max-width: 768px) {
+  .sk-row {
+    gap: 10px;
+    padding: 9px 4px;
+  }
+  .sk-label {
+    font-size: 13px;
+  }
+  .sk-desc {
+    font-size: 11px;
+  }
+  .sk-key {
+    min-width: 66px;
+    padding: 4px 9px;
+    font-size: 11px;
+  }
+  .sk-group {
+    margin: 12px 0 0;
+  }
+}
+
+/* 常规板块：图三式行布局（标题+描述居左，控件居右，行间分隔线） */
+.pref-panel {
+  padding: 4px 20px;
+  margin-bottom: 16px;
+}
+/* 下载设置→字幕 PDF 样式默认值：滑条行（标签+滑条+数值）与勾选网格（与导出弹窗同款口径） */
+.pdf-pref-sliders {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.pdf-pref-slider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.pdf-pref-slider > span {
+  width: 72px;
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--v2n-text, #303133);
+}
+.pdf-pref-slider .el-slider {
+  flex: 1;
+}
+.pdf-pref-slider > b {
+  width: 46px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--v2n-text-dim, #909399);
+  font-weight: 400;
+}
+.pdf-pref-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.pdf-pref-head .pref-text {
+  flex: 1;
+}
+.pdf-pref-reset {
+  flex-shrink: 0;
+}
+.pdf-pref-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+}
+.pdf-pref-checks .el-checkbox {
+  margin-right: 0;
+  height: 26px;
+}
+/* 字幕 PDF 实时样式预览：白底模拟纸面，字号/间距/徽标随 dlPrefs 1:1 实时变化 */
+.pdf-style-preview {
+  margin-top: 10px;
+}
+.psp-tag {
+  font-size: 11.5px;
+  color: var(--v2n-text-dim, #909399);
+  margin-bottom: 6px;
+}
+.psp-page {
+  padding: 14px 16px;
+  border: 1px solid var(--el-border-color-lighter);
+  border-radius: 8px;
+  background: #fff;
+}
+.psp-line {
+  line-height: 1.6;
+  color: #1f2329;
+}
+.psp-no {
+  color: #3b82f6;
+  font-weight: 600;
+  margin-right: 6px;
+}
+.psp-time {
+  color: #8b93a5;
+  font-size: 0.82em;
+  margin-right: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.psp-spk {
+  font-size: 0.72em;
+  line-height: 1;
+  padding: 2px 6px;
+  border-radius: 5px;
+  font-weight: 600;
+  margin-right: 6px;
+  white-space: nowrap;
+}
+.psp-sec {
+  color: #6b7280;
+  padding-left: 8px;
+}
+.psp-note {
+  color: #595f6e;
+  padding-left: 22px;
+}
+.pref-row {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 14px 0;
+}
+.pref-row + .pref-row {
+  border-top: 1px solid var(--v2n-border, #ebeef5);
+}
+/* 常规页签分组（2026-12-06 整理）：25 项平铺在一屏里靠逐条扫文字才能找到目标，
+   按「外观与界面 / 卡片与筛选 / 视频与字幕 / 工作台交互 / 重新生成 / AI 助手与订阅」
+   分成 6 组，每组一个 .pref-panel 卡片 + 组标题。组间留白由 .pref-panel 的 margin-bottom 承担。 */
+.set-group-title {
+  margin: 20px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v2n-text-dim);
+  letter-spacing: 0.02em;
+}
+.set-group-title:first-of-type {
+  margin-top: 4px;
+}
+/* 2026-12-14 设置页瘦身：可折叠的高级分组标题 */
+.adv-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.adv-title:hover {
+  color: var(--v2n-accent, #3a6ff0);
+}
+.adv-sub {
+  font-weight: 400;
+  font-size: 11.5px;
+  color: var(--v2n-text-dim, #8b93a5);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.adv-arrow {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--v2n-text-dim, #8b93a5);
+  transition: transform 0.18s;
+}
+.adv-arrow.open {
+  transform: rotate(180deg);
+}
+/* 组内首行不画顶部分割线（它上方是组标题，不是上一项） */
+.pref-panel-group > .pref-row:first-child {
+  border-top: none;
+}
+.pref-text {
+  flex: 1;
+  min-width: 0;
+}
+/* 双端独立开关组（2026-12-15：AI 助手自动聚焦 电脑/手机） */
+.focus-switches {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex: none;
+}
+.mini-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--v2n-text-dim, #8b93a5);
+  white-space: nowrap;
+}
+.pref-title {
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--v2n-text, #303133);
+}
+.pref-desc {
+  margin-top: 3px;
+  color: var(--v2n-text-dim, #8b93a5);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.dict-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--v2n-border, #ebeef5);
+}
+.dict-row:last-of-type {
+  border-bottom: none;
+}
+.dict-row.dim {
+  opacity: 0.55;
+}
+.dict-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.dict-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v2n-text, #303133);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.dict-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.dict-upload {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 12px;
+}
+.learn-set-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 10px 0;
+}
+.learn-set-label {
+  width: 150px;
+  flex-shrink: 0;
+  font-size: 13.5px;
+  color: var(--v2n-text, #303133);
+}
+/* 供应商/模板卡片列表（CC Switch 风格） */
+.list-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 4px;
+}
+/* 便携版本地语音识别扩展包卡片 */
+.asr-ext-actions :deep(.el-button + .el-button) {
+  margin-left: 0;
+}
+.prov-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 16px 18px;
+  margin-top: 12px; /* 标题行与首卡的最小间距（与相邻卡片 12px margin 折叠，不影响列表节奏） */
+  margin-bottom: 12px;
+  background: var(--el-bg-color);
+  border: 1.5px solid var(--el-border-color-lighter);
+  border-radius: 14px;
+  transition: border-color 0.15s, background 0.15s;
+  /* 拖动悬浮（position:fixed + 内联 width=边框盒测量值）必须 border-box：content-box 下
+     浮动宽度=测量值+左右 padding 36px+边框 3px，手机卡宽 366→405(+11%) 溢出屏边=「变形」 */
+  box-sizing: border-box;
+}
+.prov-card:hover {
+  border-color: var(--el-border-color);
+}
+/* 内置模板卡片（标准总结/灵活总结）：与自定义卡片区分的浅色边框，无拖拽把手 */
+.prov-card.prov-builtin {
+  border-style: dashed;
+}
+.prov-card.active {
+  border-color: var(--el-color-primary);
+  background: var(--el-color-primary-light-9);
+}
+.avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 17px;
+  font-weight: 600;
+  flex-shrink: 0;
+  user-select: none;
+}
+.avatar.sm {
+  width: 32px;
+  height: 32px;
+  font-size: 14px;
+}
+/* 2026-12-21：预设供应商官方 logo 头像（白色底保证深浅主题下 logo 可读；无 logo 仍走字符头像） */
+.avatar.has-logo {
+  background: #fff;
+  border: 1px solid var(--el-border-color-lighter);
+  overflow: hidden;
+}
+.avatar.has-logo img {
+  width: 68%;
+  height: 68%;
+  object-fit: contain;
+  display: block;
+}
+.prov-main {
+  flex: 1;
+  min-width: 0;
+}
+.prov-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--el-text-color-primary);
+}
+.prov-sub {
+  margin-top: 3px;
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tpl-preview {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  max-height: 38px;
+}
+.prov-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.empty-card {
+  margin-top: 12px;
+  border: 1.5px dashed var(--el-border-color);
+  border-radius: 14px;
+  padding: 28px 18px;
+  text-align: center;
+  color: var(--el-text-color-secondary);
+  font-size: 14px;
+  margin-bottom: 12px;
+}
+/* 卡片拖拽排序：把手 + 悬浮卡片 + 落点占位条 */
+.drag-handle {
+  flex-shrink: 0;
+  cursor: grab;
+  color: var(--el-text-color-secondary);
+  font-size: 15px;
+  line-height: 1;
+  padding: 8px 2px;
+  user-select: none;
+  touch-action: none; /* 触屏从把手起拖时不触发页面滚动 */
+}
+.drag-handle:active {
+  cursor: grabbing;
+}
+.prov-card.prov-drag-float {
+  position: fixed;
+  z-index: 2600;
+  margin: 0;
+  pointer-events: none;
+  opacity: 0.92;
+  box-shadow: var(--el-box-shadow);
+}
+.prov-drop-slot {
+  border: 1.5px dashed var(--el-color-primary);
+  border-radius: 14px;
+  background: var(--el-color-primary-light-9);
+  margin: 12px 0; /* 与卡片上下 12px margin 同节奏，占位不跳动 */
+  box-sizing: border-box; /* 同上：height=卡片边框盒测量值，content-box 会多出 3px 边框 */
+}
+/* 行为开关卡片 */
+/* 添加供应商弹窗：预设网格 */
+
+/* ---------- 设置项说明块 + 操作按钮行（Cookie / 词典 API 等） ---------- */
+.set-h3 {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.set-desc {
+  margin: 0 0 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--v2n-text-dim);
+}
+/* 按钮行必须可换行：窄屏（360px 级）下「保存 YouTube Cookie + 清除已存 Cookie」两枚
+   中文长标签装不下一行，nowrap 会顶出面板被裁剪（=用户反馈的「Cookie 横向溢出」） */
+.set-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+/* EP 相邻按钮自带 margin-left:12px，会叠加在 gap 上并阻止收缩，这里归零统一走 gap */
+.set-actions .el-button {
+  margin-left: 0;
+}
+.set-hint {
+  align-self: center;
+  font-size: 12px;
+  color: var(--v2n-text-dim);
+}
+.set-note {
+  margin-top: 14px;
+}
+.set-note :deep(.el-alert__content) {
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+/* ---------- 手机端：供应商卡装不下时操作钮整组换行，名称区保底不被挤扁 ---------- */
+@media (max-width: 768px) {
+  .prov-card {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+  .prov-main {
+    min-width: 150px;
+  }
+  .prov-actions {
+    margin-left: auto;
+  }
+  .prov-sub {
+    white-space: normal;
+    word-break: break-all;
+  }
+  /* 8 个页签窄屏改原生横向滑动：隐藏 EP 的左右箭头滚动模式，手机上直接滑页签更顺手。
+     el-tabs 内部 DOM 无本组件 scoped 属性，必须 :deep() 穿透 */
+  :deep(.el-tabs__nav-scroll) {
+    overflow-x: auto;
+    scrollbar-width: none;
+    /* 水平手势不交给浏览器（它对这个容器的手势滚动判定失效、还会抢走触摸流）——
+       由 bindTabsTouchDrag 的 touch 流全程驱动 scrollLeft；纵向仍交浏览器滚页面 */
+    touch-action: pan-y;
+  }
+  :deep(.el-tabs__nav-scroll)::-webkit-scrollbar {
+    display: none;
+  }
+  :deep(.el-tabs__nav-prev),
+  :deep(.el-tabs__nav-next) {
+    display: none;
+  }
+  :deep(.el-tabs__nav-wrap.is-scrollable) {
+    /* EP 认为需要滚动时会加 is-scrollable，此处去掉其预留的箭头内边距，让 nav 铺满滑动手感 */
+    padding: 0;
+    box-sizing: border-box;
+  }
+  /* EP 还会用 inline transform 把 nav 平移到激活页签（为隐藏的箭头滚动服务）——与上面的原生
+     overflow 滚动叠加成双重位移，页签条能一直往左滚出内容边界（2026-11-04 真机反馈）。
+     手机端禁掉 transform，只留原生滚动：滚动范围=内容宽-容器宽，滚到头自然停 */
+  :deep(.el-tabs__nav) {
+    transform: none !important;
+  }
+  /* 常规页偏好行：下拉内联 150px 收窄，给左侧长描述让出更多宽度 */
+  .pref-row .el-select {
+    width: 128px !important;
+  }
+  /* 播放器设置行（label 固定 150px + 下拉 240px 窄屏必然溢出）：改纵向堆叠，控件占满整行 */
+  .learn-set-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .learn-set-label {
+    width: auto;
+    min-width: 112px;
+  }
+  .learn-set-row .el-select,
+  .learn-set-row .el-input-number {
+    width: 100% !important; /* 覆盖内联 240px/160px */
+  }
+  .learn-set-row .muted {
+    flex-basis: 100%; /* 停顿秒说明文字换到控件下方整行 */
+  }
+
+  /* ---------- 手机端：设置页文字密度整体收紧（用户反馈「一屏文字太多」） ----------
+     面板内边距、行距、说明字号同步压缩；说明仍保留，只是不再一行占三行高度 */
+  .panel {
+    padding: 14px;
+  }
+  .pref-panel {
+    padding: 2px 14px;
+  }
+  .panel h3 {
+    font-size: 15px;
+  }
+  .pref-row {
+    padding: 11px 0;
+    gap: 12px;
+  }
+  .focus-switches {
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+  }
+  .pref-title {
+    font-size: 13.5px;
+  }
+  .pref-desc {
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  .set-desc {
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  /* 按钮行：等分占满整行（装不下自动换行，每个按钮各自整行），不再挤在右侧被裁 */
+  .set-actions .el-button {
+    flex: 1 1 auto;
+  }
+  .set-note {
+    margin-top: 12px;
+  }
+  .set-note :deep(.el-alert__content),
+  .el-tab-pane :deep(.el-alert__content) {
+    font-size: 12px;
+    line-height: 1.55;
+  }
+  /* 词典库行：操作钮在窄屏换到信息区下方，避免名称/词数被压成一列 */
+  .dict-row {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  .dict-ops {
+    margin-left: auto;
+  }
+  .dict-upload {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+}
+
+/* ---------- 文字大小（设置→常规）：双滑块 + 字幕/总结实时预览 + 重置 ---------- */
+.text-size-panel {
+  padding: 2px 12px 12px;
+  margin: -4px 0 8px;
+  border: 1px solid var(--v2n-border);
+  border-radius: 8px;
+  background: var(--v2n-panel-2, transparent);
+}
+.ts-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 0 6px;
+}
+.ts-label {
+  flex-shrink: 0;
+  width: 40px;
+  font-size: 13px;
+  color: var(--v2n-text);
+}
+.ts-slider {
+  flex: 1;
+}
+.ts-val {
+  flex-shrink: 0;
+  width: 48px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--v2n-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+/* 字幕预览：仿视频叠加气泡（黑底圆角白字），主行随滑块、副行 0.85em 与播放器同比例 */
+.ts-sub-preview {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 10px;
+  margin: 4px 0 10px;
+  background: rgba(0, 0, 0, 0.82);
+  color: #fff;
+  border-radius: 8px;
+  text-align: center;
+}
+.ts-sub-preview .ts-sec-line {
+  font-size: 0.85em;
+  color: rgba(255, 255, 255, 0.88);
+}
+/* 文稿预览：仿文稿行（灰时间戳 + 文本行） */
+.ts-tx-preview {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 12px;
+  margin: 4px 0 10px;
+  border: 1px solid var(--v2n-border);
+  border-radius: 8px;
+}
+.ts-tx-time {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--v2n-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.ts-tx-text {
+  color: var(--v2n-text);
+  line-height: 1.5;
+  word-break: break-word;
+}
+/* 总结预览：与总结页签排版同款（标题下划线 + 1.75 行高） */
+.ts-sum-preview {
+  padding: 10px 14px;
+  border: 1px dashed var(--v2n-border);
+  border-radius: 8px;
+  color: var(--v2n-text);
+  line-height: 1.75;
+}
+.ts-sum-preview p {
+  margin: 0;
+}
+.ts-sum-preview .ts-sum-h {
+  margin-bottom: 6px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--v2n-border);
+  color: var(--v2n-accent);
+  font-size: 1.14em;
+  font-weight: 600;
+}
+/* ---------- Cookie管理卡片（2026-11-20 卡片化改版；2026-12-21 视觉与对齐优化） ---------- */
+.ck-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+/* 2026-12-21：卡片改纵向 flex 撑满同行高度，操作按钮行固定贴底 —— 已保存/未保存卡片按钮同一直线 */
+.ck-card {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--v2n-border);
+  border-radius: 12px;
+  padding: 14px 16px 12px;
+  background: var(--el-bg-color);
+}
+.ck-card-empty {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--v2n-panel-2) 38%, transparent);
+}
+.ck-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ck-head .set-h3 {
+  margin: 0;
+  font-size: 15px;
+}
+.ck-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--el-text-color-secondary);
+  background: var(--el-fill-color-light);
+  white-space: nowrap;
+}
+.ck-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--el-text-color-placeholder);
+  flex: none;
+}
+.ck-st-ok {
+  color: var(--el-color-success);
+  background: var(--el-color-success-light-9);
+}
+.ck-st-ok .ck-dot {
+  background: var(--el-color-success);
+}
+.ck-st-expired,
+.ck-st-invalid {
+  color: var(--el-color-danger);
+  background: var(--el-color-danger-light-9);
+}
+.ck-st-expired .ck-dot,
+.ck-st-invalid .ck-dot {
+  background: var(--el-color-danger);
+}
+.ck-meta {
+  flex: 1;
+  margin: 12px 0 0;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ck-meta-row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  line-height: 1.5;
+}
+.ck-meta-k {
+  color: var(--el-text-color-secondary);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.ck-meta-v {
+  min-width: 0;
+  color: var(--el-text-color-regular);
+  overflow-wrap: anywhere;
+}
+.ck-meta-hint {
+  margin-left: 6px;
+  font-size: 11.5px;
+  color: var(--el-text-color-placeholder);
+}
+.ck-meta .ck-check {
+  font-style: normal;
+  margin-left: 8px;
+}
+.ck-meta .ck-check.ok {
+  color: var(--el-color-success);
+}
+.ck-meta .ck-check.bad {
+  color: var(--el-color-danger);
+}
+.ck-empty-title {
+  margin: 0;
+  font-size: 13px;
+  color: var(--el-text-color-regular);
+  line-height: 1.5;
+}
+.ck-empty-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.6;
+}
+/* 按钮行用 gap 排布：EP 相邻按钮默认 margin-left 12px 会叠加 gap（间距坑），统一归零；
+   margin-top:auto 把按钮行压到卡片底部，同一行卡片按钮水平对齐 */
+.ck-actions {
+  flex: none;
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--v2n-border) 55%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.ck-actions .el-button {
+  margin-left: 0;
+}
+.ck-import-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+.ck-import-label {
+  font-size: 13px;
+  color: var(--el-text-color-secondary);
+  white-space: nowrap;
+}
+.ck-qr {
+  text-align: center;
+}
+.ck-qr img {
+  width: 220px;
+  height: 220px;
+  border-radius: 8px;
+  border: 1px solid var(--v2n-border);
+  background: #fff;
+}
+.ck-qr-empty {
+  width: 220px;
+  height: 220px;
+  line-height: 220px;
+  margin: 0 auto;
+  border: 1px dashed var(--v2n-border);
+  border-radius: 8px;
+  color: var(--el-text-color-secondary);
+  font-size: 13px;
+}
+.ck-qr-state {
+  margin: 10px 0 4px;
+  font-size: 14px;
+  color: var(--el-text-color-regular);
+}
+.ck-qr-state.ok {
+  color: var(--el-color-success);
+}
+.ck-qr-tip {
+  margin: 0;
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+}
+@media (max-width: 768px) {
+  .ck-grid {
+    grid-template-columns: 1fr;
+  }
+  .ck-card {
+    padding: 12px;
+  }
+}
+
+/* #65 长期记忆面板 */
+/* Token 用量（2026-12-18）：设置→大模型板块 */
+html.dark .tu-date { color-scheme: dark; }
+
+
+
+
+
+
+
+/* AI 助手名称与空会话推荐问题（2026-12-18） */
+.ai-name-row .el-input {
+  flex: 1 1 180px;
+  max-width: 240px;
+}
+.ai-tip-edit-row .el-input {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 768px) {
+  .ai-name-row .el-input {
+    max-width: none;
+    flex: 1 1 160px;
+  }
+  .ai-tip-edit-row .el-button {
+    flex: none;
+  }
+  .ai-tips-head .el-button {
+    margin-left: auto;
+  }
+}
+
+/* ---------- 供应商设置（2026-12-21 参考 Mika） ---------- */
+.prov-card-multi > .drag-handle { grid-area: drag; align-self: center; }
+.prov-card-multi > .avatar { grid-area: avatar; }
+.prov-card-multi > .prov-main { grid-area: main; min-width: 0; }
+.prov-model-caret.open {
+  transform: rotate(180deg);
+}
+.form-model-row .el-input {
+  flex: 1;
+}
+/* 2026-12-22 方案 A：桌面左右分栏（供应商列表 / 模型列表），手机端两步切换 */
+.role-prov-logo.follow {
+  background: color-mix(in srgb, var(--v2n-accent) 12%, #fff);
+  border-color: transparent;
+  color: var(--v2n-accent);
+}
+@media (max-width: 768px) {
+  .prov-card-multi > .drag-handle { padding: 6px 0; }
+  .prov-card-multi > .avatar { width: 36px; height: 36px; font-size: 15px; }
+  .prov-card-multi .prov-name { flex-wrap: wrap; row-gap: 4px; font-size: 14.5px; }
+  .prov-card-multi .prov-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    word-break: normal;
+    font-size: 12px;
+  }
+}
+
+
+/* ---------- 2026-12-21 手机端设置页排版优化：用户名 / AI 回复发送 / Cookie 等宽控件行纵向堆叠 ---------- */
+.ck-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.ck-head-right .el-button {
+  margin-left: 0;
+  padding: 2px 4px;
+  height: auto;
+}
+.ck-meta-empty {
+  color: var(--el-text-color-secondary);
+}
+.user-name-row {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+}
+@media (max-width: 768px) {
+  .pref-row:has(.el-select),
+  .pref-row:has(.el-input),
+  .pref-row:has(.el-input-number),
+  .pref-row:has(.el-radio-group),
+  .pref-row:has(.user-name-row),
+  .pref-row:has(.focus-switches) {
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 10px;
+  }
+  .pref-row:has(.el-select) > .pref-text,
+  .pref-row:has(.el-input) > .pref-text,
+  .pref-row:has(.el-input-number) > .pref-text,
+  .pref-row:has(.el-radio-group) > .pref-text,
+  .pref-row:has(.user-name-row) > .pref-text,
+  .pref-row:has(.focus-switches) > .pref-text {
+    flex: 1 1 100%;
+  }
+  .pref-row .el-select {
+    width: 100% !important;
+  }
+  .user-name-row {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+  .user-name-row .el-input {
+    flex: 1;
+    width: auto !important;
+    min-width: 0;
+  }
+  .user-name-row .el-button {
+    flex-shrink: 0;
+  }
+  .focus-switches {
+    flex-direction: row;
+    justify-content: flex-end;
+    width: 100%;
+  }
+  .ck-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .ck-actions .el-button {
+    width: 100%;
+    margin-left: 0;
+  }
+  .ck-meta {
+    font-size: 12.5px;
+  }
+  .ck-meta-row {
+    grid-template-columns: 58px minmax(0, 1fr);
+    gap: 6px;
+  }
+  .ck-meta .ck-check {
+    display: block;
+    margin-left: 0;
+    margin-top: 2px;
+  }
+}
+
+
+/* 编辑供应商弹层内的模型管理 */
+.edit-add-model .el-input {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 768px) {
+  .edit-add-model .el-input {
+    flex: 1 1 100%;
+  }
+  .edit-add-model .el-button {
+    margin-left: auto;
+  }
+}
+
+
+/* 远程模型列表按类型分组 */
+

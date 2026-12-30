@@ -1,3 +1,4 @@
+import { trMap } from '@/i18n'
 /**
  * 播放器「默认布局」偏好（2026-12-05-9 用户需求）：
  * 设置页可自定义「重置布局」恢复到的那套槽位，Player 读取它作为默认值。
@@ -11,17 +12,17 @@ export type SlotKey = 'top' | 'bottom' | 'right'
 export const PANEL_KEYS: PanelKey[] = ['video', 'summary', 'transcript']
 export const SLOT_KEYS: SlotKey[] = ['top', 'bottom', 'right']
 
-export const PANEL_LABELS: Record<PanelKey, string> = {
-  video: '视频播放区',
-  summary: '总结 / 导图',
-  transcript: '文稿',
-}
+export const PANEL_LABELS: Record<PanelKey, string> = trMap({
+  video: 'ui.236fd905',
+  summary: 'ui.affb600a',
+  transcript: 'ui.a2566b22',
+})
 
-export const SLOT_LABELS: Record<SlotKey, string> = {
-  top: '左上',
-  bottom: '左下',
-  right: '右列',
-}
+export const SLOT_LABELS: Record<SlotKey, string> = trMap({
+  top: 'ui.4d03d86c',
+  bottom: 'ui.bc089d16',
+  right: 'ui.f0c6df86',
+})
 
 /** 出厂默认（三槽标准布局：左上视频 / 左下总结导图 / 右列文稿） */
 export const FACTORY_SLOTS: Record<SlotKey, PanelKey> = {

@@ -3,6 +3,7 @@ package com.vid2note.asr;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vid2note.common.exception.BizException;
+import com.vid2note.common.util.RetrySupport;
 import com.vid2note.config.AppProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,7 +30,6 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
-
 /**
  * 火山豆包流式语音识别（doubao-seed-asr-2.0，SAUC 大模型协议）。
  * 火山 Agent/Coding Plan 订阅的语音资源走 plan 专属端点，非 OpenAI 兼容协议，需独立适配器。
@@ -256,7 +256,7 @@ public class VolcanoAsrClient {
             return new CloudAsrClient.TestResult(true, System.currentTimeMillis() - start, "连接成功（豆包语音识别可达）");
         } catch (BizException e) {
             return new CloudAsrClient.TestResult(false, System.currentTimeMillis() - start, e.getMessage());
-        } catch (Exception e) {
+        } catch (Exception e) { /* 失败已通过 TestResult 返回错误信息 */
             return new CloudAsrClient.TestResult(false, System.currentTimeMillis() - start, rootMessage(e));
         } finally {
             if (silence != null) {
@@ -281,12 +281,12 @@ public class VolcanoAsrClient {
             } catch (BizException e) {
                 last = e;
                 String msg = String.valueOf(e.getMessage());
-                if (attempt >= 3 || testMode || msg.contains("401") || msg.contains("403")) {
+                if (!RetrySupport.hasMoreAttempts(attempt, 3) || testMode || msg.contains("401") || msg.contains("403")) {
                     throw e;
                 }
                 log.warn("豆包识别分段失败（第 {} 次尝试）: {}", attempt, e.getMessage());
                 try {
-                    Thread.sleep(2000L * attempt);
+                    Thread.sleep(RetrySupport.linearDelayMs(attempt, 2000L));
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     throw e;
@@ -632,7 +632,7 @@ public class VolcanoAsrClient {
             // 总超时兜底：优雅关闭触发服务端冲刷结果，再给 15s；仍无则放弃（段级重试接管）
             try {
                 ws.sendClose(WebSocket.NORMAL_CLOSURE, "timeout");
-            } catch (Exception ignored) {
+            } catch (Exception ignored) { /* 超时关闭 WebSocket 失败可忽略 */
             }
             if (!collector.done.await(15, TimeUnit.SECONDS)) {
                 ws.abort();

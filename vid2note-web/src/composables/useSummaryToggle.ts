@@ -1,6 +1,7 @@
 import { reactive } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getSettings, saveSettings } from '@/api/settings'
+import { t as tr } from '@/i18n'
 
 /**
  * #90（2026-12-15）：空白右键「总结开启/关闭」。
@@ -31,9 +32,9 @@ export function useSummaryToggle() {
     try {
       await saveSettings({ noSummary: !next })
       summary.on = next
-      ElMessage.success(next ? '总结已开启' : '总结已关闭（只生成文稿）')
+      ElMessage.success(next ? tr('ui.b238f60c') : tr('ui.42ba6ad4'))
     } catch (e) {
-      ElMessage.error(e instanceof Error ? e.message : '保存失败')
+      ElMessage.error(e instanceof Error ? e.message : tr('ui.02a6dc83'))
     } finally {
       summary.loading = false
     }

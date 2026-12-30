@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'; import { t as tr } from '@/i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ArrowLeft, Document, Folder, Link, MoreFilled, Refresh, VideoPlay } from '@element-plus/icons-vue'
@@ -98,7 +98,7 @@ async function loadStatus() {
     }
   } catch (e) {
     st.value = null
-    ElMessage.error(e instanceof Error ? e.message : '读取网盘状态失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('drive.96494749'))
   } finally {
     loading.value = false
   }
@@ -114,7 +114,7 @@ async function openDir(d: string) {
     syncDriveQuery()
     ensureTaskPoll()
   } catch (e) {
-    const msg = e instanceof Error ? e.message : '读取目录失败'
+    const msg = e instanceof Error ? e.message : tr('drive.0c02ccb7')
     error.value = msg
     if (/登录|Cookie|失效/i.test(msg)) {
       st.value = { connected: true, valid: false, message: msg }
@@ -165,10 +165,10 @@ function isTaskActive(f: DriveFile) {
 }
 
 function taskLabel(f: DriveFile) {
-  if (!f.taskId) return '生成'
-  if (f.taskStatus === 'DONE') return '打开'
-  if (f.taskStatus === 'FAILED') return '重试'
-  return '生成中'
+  if (!f.taskId) return tr('drive.752ed6aa')
+  if (f.taskStatus === 'DONE') return tr('drive.f0c06fab')
+  if (f.taskStatus === 'FAILED') return tr('drive.8cba8cdf')
+  return tr('drive.9bc74b7c')
 }
 
 function taskButtonType(f: DriveFile) {
@@ -221,7 +221,7 @@ function openTask(f: DriveFile) {
 async function deleteNote(f: DriveFile) {
   if (!f.taskId) return
   try {
-    await ElMessageBox.confirm(`删除笔记「${f.name}」？只删除笔记/任务，不会删除网盘文件。`, '删除笔记', {
+    await ElMessageBox.confirm(tr('drive.b119c141', [f.name]), tr('drive.0909e541'), {
       type: 'warning',
     })
   } catch {
@@ -229,10 +229,10 @@ async function deleteNote(f: DriveFile) {
   }
   try {
     await deleteTask(f.taskId)
-    ElMessage.success('已删除笔记')
+    ElMessage.success(tr('drive.c96c1001'))
     await silentRefresh()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '删除失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('drive.71b1790d'))
   }
 }
 
@@ -271,15 +271,15 @@ async function batchGenerate() {
   const targets = picked.filter((f) => !isTaskActive(f) && f.taskStatus !== 'DONE')
   const skipped = picked.length - targets.length
   if (!targets.length) {
-    ElMessage.info(skipped ? `选中的 ${skipped} 条都已有笔记或正在生成` : '请先选择视频')
+    ElMessage.info(skipped ? tr('drive.ab3f9599', [skipped]) : tr('drive.4cada3a3'))
     return
   }
   const total = targets.reduce((s, f) => s + (f.size || 0), 0)
   if (targets.length > 10 || total > 2 * 1024 * 1024 * 1024) {
     try {
       await ElMessageBox.confirm(
-        `共 ${targets.length} 条视频、合计 ${fmtSize(total)}，将排队在后台生成；百度网盘非会员限速时耗时较长。继续？`,
-        '批量生成笔记',
+        tr('drive.e445b534', [targets.length, fmtSize(total)]),
+        tr('drive.25225155'),
         { type: 'warning' },
       )
     } catch {
@@ -295,7 +295,7 @@ async function batchGenerate() {
     while (queue.length) {
       const f = queue.shift()
       if (!f) break
-      batchText.value = `正在生成 ${Math.min(idx + 1, targets.length)}/${targets.length}…`
+      batchText.value = tr('drive.315631b0', [Math.min(idx + 1, targets.length), targets.length])
       idx++
       try {
         await createDriveTask(f.path, f.name, workbenchTemplateId())
@@ -307,8 +307,8 @@ async function batchGenerate() {
   }
   try {
     await Promise.all(Array.from({ length: Math.min(3, targets.length) }, () => worker()))
-    if (fail === 0) ElMessage.success(`已批量生成 ${ok} 条${skipped ? `（跳过 ${skipped} 条已有笔记）` : ''}`)
-    else ElMessage.warning(`批量生成完成：成功 ${ok} 条，失败 ${fail} 条${skipped ? `，跳过 ${skipped} 条` : ''}`)
+    if (fail === 0) ElMessage.success(tr('drive.1b651d1e', [ok, skipped ? tr('drive.d24d2720', [skipped]) : '']))
+    else ElMessage.warning(tr('drive.ffe000d3', [ok, fail, skipped ? tr('drive.37fbebad', [skipped]) : '']))
     await silentRefresh()
     exitBatch()
   } finally {
@@ -321,11 +321,11 @@ async function batchDelete() {
   if (batchRunning.value) return
   const targets = entries.value.filter((f) => selected.has(f.path) && f.taskId)
   if (!targets.length) {
-    ElMessage.info('选中的视频没有可删除的笔记')
+    ElMessage.info(tr('drive.31967a90'))
     return
   }
   try {
-    await ElMessageBox.confirm(`删除选中的 ${targets.length} 条笔记？只删除笔记/任务，不会删除网盘文件。`, '批量删除笔记', {
+    await ElMessageBox.confirm(tr('drive.55834ba8', [targets.length]), tr('drive.f0aeecce'), {
       type: 'warning',
     })
   } catch {
@@ -349,8 +349,8 @@ async function batchDelete() {
   }
   try {
     await Promise.all(Array.from({ length: Math.min(3, targets.length) }, () => worker()))
-    if (fail === 0) ElMessage.success(`已删除 ${ok} 条笔记`)
-    else ElMessage.warning(`批量删除完成：成功 ${ok} 条，失败 ${fail} 条`)
+    if (fail === 0) ElMessage.success(tr('drive.f8e1c11d', [ok]))
+    else ElMessage.warning(tr('drive.0260e612', [ok, fail]))
     await silentRefresh()
     exitBatch()
   } finally {
@@ -366,27 +366,27 @@ const rowMenuItems = computed<ContextMenuItem[]>(() => {
   const items: ContextMenuItem[] = []
   if (f.isVideo) {
     if (isTaskActive(f)) {
-      items.push({ key: 'processing', label: `生成中 ${f.taskProgress ?? 0}%`, disabled: true, action: () => {} })
+      items.push({ key: 'processing', label: tr('drive.09a0ed5e', [f.taskProgress ?? 0]), disabled: true, action: () => {} })
     } else if (f.taskStatus === 'DONE') {
-      items.push({ key: 'open', label: '打开笔记', action: () => openTask(f) })
+      items.push({ key: 'open', label: tr('drive.607a3046'), action: () => openTask(f) })
     } else {
       items.push({
         key: 'gen',
-        label: f.taskStatus === 'FAILED' ? '重试生成' : '生成笔记',
+        label: f.taskStatus === 'FAILED' ? tr('drive.ef3f4652') : tr('drive.ad62399a'),
         action: () => createNote(f),
       })
     }
-    if (f.taskId) items.push({ key: 'del', label: '删除笔记', danger: true, action: () => deleteNote(f) })
-    items.push({ key: 'batch', label: '批量管理', divider: true, action: () => enterBatch() })
+    if (f.taskId) items.push({ key: 'del', label: tr('drive.0909e541'), danger: true, action: () => deleteNote(f) })
+    items.push({ key: 'batch', label: tr('drive.cc2f5aab'), divider: true, action: () => enterBatch() })
     items.push({
       key: 'web',
-      label: '在百度网盘网页版打开',
+      label: tr('drive.c511adb4'),
       action: () => {
         window.open(baiduPanWebUrl(f.path, true), '_blank', 'noopener')
       },
     })
   } else if (f.isDir) {
-    items.push({ key: 'openDir', label: '打开文件夹', action: () => openDir(f.path) })
+    items.push({ key: 'openDir', label: tr('drive.c18467c0'), action: () => openDir(f.path) })
   }
   return items
 })
@@ -395,17 +395,17 @@ const blankMenuItems = computed<ContextMenuItem[]>(() => {
   const items: ContextMenuItem[] = [
     {
       key: 'summary',
-      label: summary.on ? '总结开启' : '总结关闭',
+      label: summary.on ? tr('drive.539b0813') : tr('drive.9a9f9bd7'),
       checked: summary.on,
       disabled: summary.loading,
       action: () => toggleSummary(),
     },
   ]
   if (st.value?.connected && st.value.valid !== false) {
-    items.push({ key: 'refresh', label: '刷新', divider: true, action: () => reload() })
+    items.push({ key: 'refresh', label: tr('drive.a0b08493'), divider: true, action: () => reload() })
     items.push({
       key: 'batch',
-      label: batchMode.value ? '退出批量管理' : '批量管理',
+      label: batchMode.value ? tr('drive.d5409566') : tr('drive.cc2f5aab'),
       action: () => (batchMode.value ? exitBatch() : enterBatch()),
     })
   }
@@ -472,16 +472,16 @@ async function startQr() {
   stopPoll()
   qr.value = null
   qrStatus.value = 'waiting'
-  qrMsg.value = '正在获取二维码…'
+  qrMsg.value = tr('drive.4a065dc6')
   try {
     qr.value = await driveStartQr()
     qrStatus.value = 'waiting'
-    qrMsg.value = '用百度 App 扫码登录'
+    qrMsg.value = tr('drive.1617fab1')
     startPolling()
     schedulePoll(0)
   } catch (e) {
     qrStatus.value = 'error'
-    qrMsg.value = e instanceof Error ? e.message : '获取二维码失败'
+    qrMsg.value = e instanceof Error ? e.message : tr('drive.79881dc6')
   }
 }
 
@@ -498,7 +498,7 @@ async function pollOnce() {
     if (r.status === 'confirmed') {
       stopPoll()
       qrStatus.value = 'confirmed'
-      qrMsg.value = '登录成功，正在读取网盘…'
+      qrMsg.value = tr('drive.dd014645')
       st.value = { connected: true, valid: true, message: null }
       await loadStatus()
       return
@@ -506,15 +506,15 @@ async function pollOnce() {
     if (r.status === 'expired' || r.status === 'error') {
       stopPoll()
       qrStatus.value = r.status
-      qrMsg.value = r.message || (r.status === 'expired' ? '二维码已过期' : '登录失败')
+      qrMsg.value = r.message || (r.status === 'expired' ? tr('drive.a61cb790') : tr('drive.1508df10'))
       return
     }
     qrStatus.value = r.status === 'scanned' ? 'scanned' : 'waiting'
-    qrMsg.value = r.message || (r.status === 'scanned' ? '已扫码，请在手机上确认' : '等待扫码…')
+    qrMsg.value = r.message || (r.status === 'scanned' ? tr('drive.35601217') : tr('drive.b781381e'))
     schedulePoll(400)
   } catch (e) {
     qrStatus.value = 'error'
-    qrMsg.value = e instanceof Error ? e.message : '轮询失败'
+    qrMsg.value = e instanceof Error ? e.message : tr('drive.925f951e')
     stopPoll()
   }
 }
@@ -531,17 +531,17 @@ function startPolling() {
 async function saveCookie() {
   const text = cookieText.value.trim()
   if (!text) {
-    ElMessage.warning('请先粘贴 Cookie')
+    ElMessage.warning(tr('drive.810c7750'))
     return
   }
   savingCookie.value = true
   try {
     st.value = await driveImportCookie(text)
     cookieText.value = ''
-    ElMessage.success('已连接百度网盘')
+    ElMessage.success(tr('drive.809c955b'))
     await loadStatus()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : 'Cookie 校验失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('drive.1533325d'))
   } finally {
     savingCookie.value = false
   }
@@ -549,7 +549,7 @@ async function saveCookie() {
 
 async function doLogout() {
   try {
-    await ElMessageBox.confirm('断开后需要重新扫码或粘贴 Cookie 才能使用网盘。确定断开？', '断开百度网盘', {
+    await ElMessageBox.confirm(tr('drive.16bb9054'), tr('drive.b4df8473'), {
       type: 'warning',
     })
   } catch {
@@ -563,9 +563,9 @@ async function doLogout() {
     qrStatus.value = 'idle'
     loginMode.value = 'qr'
     void startQr()
-    ElMessage.success('已断开')
+    ElMessage.success(tr('drive.9578f20d'))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '断开失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('drive.9ea3559d'))
   }
 }
 
@@ -589,10 +589,10 @@ async function createNote(f: DriveFile) {
     f.taskStatus = 'PENDING'
     f.taskProgress = 0
     ensureTaskPoll()
-    ElMessage.success(`已创建笔记任务 #${id}，可在工作台查看`)
+    ElMessage.success(tr('drive.8b6ea988', [id]))
     await silentRefresh()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '创建任务失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('drive.520495fc'))
   } finally {
     creatingNotes.delete(f.path)
   }
@@ -600,7 +600,7 @@ async function createNote(f: DriveFile) {
 
 function onVideoError() {
   if (!playing.value) return
-  playError.value = '播放失败：可能是网盘直链失效、文件过大/会员专属，或浏览器不支持该格式'
+  playError.value = tr('drive.377fcf7a')
 }
 
 function retryPlay() {
@@ -648,12 +648,12 @@ function fmtTime(epoch: number) {
 <template>
   <div class="drive-page" @contextmenu="onPageContextMenu">
     <div class="drive-topbar">
-      <el-button text :icon="ArrowLeft" @click="router.push('/workbench')">工作台</el-button>
-      <span class="drive-title">网盘</span>
+      <el-button text :icon="ArrowLeft" @click="router.push('/workbench')">{{ $t('drive.97b0f96c') }}</el-button>
+      <span class="drive-title">{{ $t('drive.b8dd9d49') }}</span>
       <div class="drive-actions">
         <template v-if="st?.connected">
-          <el-button :icon="Refresh" :loading="listLoading" @click="reload">刷新</el-button>
-          <el-button text type="danger" @click="doLogout">断开</el-button>
+          <el-button :icon="Refresh" :loading="listLoading" @click="reload">{{ $t('drive.a0b08493') }}</el-button>
+          <el-button text type="danger" @click="doLogout">{{ $t('drive.598d4b5a') }}</el-button>
         </template>
       </div>
     </div>
@@ -668,35 +668,34 @@ function fmtTime(epoch: number) {
             class="login-warn"
             type="warning"
             :closable="false"
-            :title="st.message || '百度网盘登录已失效，请重新登录'"
+            :title="st.message || $t('drive.c7e78be2')"
           />
           <div class="login-tabs">
-            <button :class="{ on: loginMode === 'qr' }" @click="switchMode('qr')">扫码登录</button>
-            <button :class="{ on: loginMode === 'cookie' }" @click="switchMode('cookie')">粘贴 Cookie</button>
+            <button :class="{ on: loginMode === 'qr' }" @click="switchMode('qr')">{{ $t('drive.18fa35a4') }}</button>
+            <button :class="{ on: loginMode === 'cookie' }" @click="switchMode('cookie')">{{ $t('drive.db8d15b2') }}</button>
           </div>
 
           <template v-if="loginMode === 'qr'">
             <div class="qr-box">
-              <img v-if="qr?.imageDataUrl" :src="qr.imageDataUrl" class="qr-img" alt="百度网盘登录二维码" />
-              <div v-else class="qr-empty">正在获取二维码…</div>
-              <div class="qr-status" :class="qrTone">{{ qrMsg || '用百度 App 扫码登录' }}</div>
+              <img v-if="qr?.imageDataUrl" :src="qr.imageDataUrl" class="qr-img" :alt="$t('drive.c9bb61f4')" />
+              <div v-else class="qr-empty">{{ $t('drive.4a065dc6') }}</div>
+              <div class="qr-status" :class="qrTone">{{ qrMsg || $t('drive.1617fab1') }}</div>
               <el-button
                 v-if="!qr || qrStatus === 'expired' || qrStatus === 'error'"
                 type="primary"
                 @click="startQr"
-              >获取二维码</el-button>
+              >{{ $t('drive.869aceb2') }}</el-button>
             </div>
             <p class="login-tip">
-              用 <b>百度 App / 手机百度</b> 扫码；手机上确认后自动完成登录。扫码失败可切「粘贴 Cookie」。<br />
-              扫码走百度 Passport 协议（非官方公开接口），若百度更新可能导致失效。
+              {{ $t('drive.b514d987') }} <b>{{ $t('drive.49344037') }}</b> {{ $t('drive.1faa559d') }}<br />
+              {{ $t('drive.7b10b716') }}
             </p>
           </template>
 
           <template v-else>
             <p class="login-tip">
-              浏览器打开 <a href="https://pan.baidu.com/" target="_blank" rel="noopener">pan.baidu.com</a> 并登录 →
-              F12 → Network → 任意请求 → 复制请求头里的 <code>Cookie</code> 整段粘贴到下面（至少包含
-              <code>BDUSS</code>）。
+              {{ $t('drive.3755e9e5') }} <a href="https://pan.baidu.com/" target="_blank" rel="noopener">pan.baidu.com</a> {{ $t('drive.7ed7aa45') }} <code>Cookie</code> {{ $t('drive.f1265d4d') }}
+              <code>BDUSS</code>{{ $t('common.punct.rparenPeriod') }}
             </p>
             <el-input
               v-model="cookieText"
@@ -705,7 +704,7 @@ function fmtTime(epoch: number) {
               placeholder="BDUSS=…; STOKEN=…; PTOKEN=…"
             />
             <div class="login-submit">
-              <el-button type="primary" :loading="savingCookie" @click="saveCookie">保存并校验</el-button>
+              <el-button type="primary" :loading="savingCookie" @click="saveCookie">{{ $t('drive.593166c1') }}</el-button>
             </div>
           </template>
         </div>
@@ -713,7 +712,7 @@ function fmtTime(epoch: number) {
         <template v-else>
           <div class="drive-toolbar panel">
             <div class="breadcrumb">
-              <button class="crumb" @click="openDir('/')">根目录</button>
+              <button class="crumb" @click="openDir('/')">{{ $t('drive.aa99b955') }}</button>
               <template v-for="(seg, i) in crumbs" :key="i">
                 <span class="crumb-sep">/</span>
                 <button class="crumb" @click="openDir(pathAt(i))">{{ seg }}</button>
@@ -721,7 +720,7 @@ function fmtTime(epoch: number) {
             </div>
             <label class="only-video">
               <el-switch v-model="onlyVideo" size="small" @change="onOnlyVideoChange" />
-              只看视频
+              {{ $t('drive.ce5eab38') }}
             </label>
           </div>
 
@@ -730,7 +729,7 @@ function fmtTime(epoch: number) {
           </div>
           <div v-else class="drive-list panel" v-loading="listLoading">
             <div v-if="!entries.length" class="drive-empty">
-              {{ onlyVideo ? '这个目录没有视频（可关掉「只看视频」查看全部文件）' : '空目录' }}
+              {{ onlyVideo ? $t('drive.b08dc7ca') : $t('drive.b890a792') }}
             </div>
             <div
               v-for="f in entries"
@@ -757,9 +756,9 @@ function fmtTime(epoch: number) {
               <div class="file-main">
                 <div class="file-name" :title="f.name">{{ f.name }}</div>
                 <div class="file-meta">
-                  <span v-if="f.isDir">文件夹</span>
-                  <span v-else-if="f.isVideo">视频 · {{ fmtSize(f.size) }}<template v-if="f.mtime"> · {{ fmtTime(f.mtime) }}</template></span>
-                  <span v-else>文件 · {{ fmtSize(f.size) }}<template v-if="f.mtime"> · {{ fmtTime(f.mtime) }}</template></span>
+                  <span v-if="f.isDir">{{ $t('drive.b7519af2') }}</span>
+                  <span v-else-if="f.isVideo">{{ $t('drive.5fbce600') }} {{ fmtSize(f.size) }}<template v-if="f.mtime"> · {{ fmtTime(f.mtime) }}</template></span>
+                  <span v-else>{{ $t('drive.ce6a0b5f') }} {{ fmtSize(f.size) }}<template v-if="f.mtime"> · {{ fmtTime(f.mtime) }}</template></span>
                 </div>
               </div>
               <div class="file-actions" @click.stop>
@@ -769,9 +768,9 @@ function fmtTime(epoch: number) {
                   :href="baiduPanWebUrl(f.path, f.isVideo)"
                   target="_blank"
                   rel="noopener"
-                  title="在百度网盘网页版打开"
+                  :title="$t('drive.c511adb4')"
                 ><el-icon><Link /></el-icon></a>
-                <el-button v-if="f.isVideo" size="small" type="primary" plain @click="playFile(f)">播放</el-button>
+                <el-button v-if="f.isVideo" size="small" type="primary" plain @click="playFile(f)">{{ $t('drive.76e8fe2b') }}</el-button>
                 <el-button
                   v-if="f.isVideo"
                   size="small"
@@ -779,7 +778,7 @@ function fmtTime(epoch: number) {
                   plain
                   :loading="isTaskActive(f) || creatingNotes.has(f.path)"
                   :disabled="isTaskActive(f)"
-                  :title="f.taskStatus === 'DONE' ? '打开已生成的笔记' : '下载完整视频后生成笔记（转写/总结/词汇/导图）'"
+                  :title="f.taskStatus === 'DONE' ? $t('drive.01092ec7') : $t('drive.815cfb6d')"
                   @click="onTaskButton(f)"
                 >{{ taskLabel(f) }}</el-button>
                 <el-button
@@ -787,7 +786,7 @@ function fmtTime(epoch: number) {
                   size="small"
                   text
                   class="row-more"
-                  title="更多操作"
+                  :title="$t('drive.98730c56')"
                   @click="openRowMenuByButton($event, f)"
                 ><el-icon><MoreFilled /></el-icon></el-button>
               </div>
@@ -798,13 +797,13 @@ function fmtTime(epoch: number) {
     </div>
 
     <div v-if="batchMode" class="drive-batchbar">
-      <el-checkbox :model-value="allVideosSelected" @change="toggleAll">全选</el-checkbox>
-      <span class="batch-count">已选 {{ selected.size }} / 共 {{ videoEntries.length }}</span>
+      <el-checkbox :model-value="allVideosSelected" @change="toggleAll">{{ $t('drive.53c70be7') }}</el-checkbox>
+      <span class="batch-count">{{ $t('drive.d8073f4d') }} {{ selected.size }} {{ $t('drive.7a3abbd4') }} {{ videoEntries.length }}</span>
       <span v-if="batchText" class="batch-text">{{ batchText }}</span>
       <span class="batch-spacer" />
-      <el-button size="small" type="success" plain :loading="batchRunning" @click="batchGenerate">批量生成</el-button>
-      <el-button size="small" type="danger" plain :loading="batchRunning" @click="batchDelete">批量删除笔记</el-button>
-      <el-button size="small" @click="exitBatch">完成</el-button>
+      <el-button size="small" type="success" plain :loading="batchRunning" @click="batchGenerate">{{ $t('drive.fc16810b') }}</el-button>
+      <el-button size="small" type="danger" plain :loading="batchRunning" @click="batchDelete">{{ $t('drive.f0aeecce') }}</el-button>
+      <el-button size="small" @click="exitBatch">{{ $t('drive.58fbca6e') }}</el-button>
     </div>
 
     <ContextMenu
@@ -824,7 +823,7 @@ function fmtTime(epoch: number) {
 
     <el-dialog
       v-model="playerVisible"
-      :title="playing?.name || '播放'"
+      :title="playing?.name || $t('drive.76e8fe2b')"
       width="min(920px, 94vw)"
       destroy-on-close
       class="drive-player-dialog"
@@ -843,14 +842,14 @@ function fmtTime(epoch: number) {
         />
         <div v-if="playError" class="play-error">
           <el-alert :title="playError" type="error" :closable="false" />
-          <el-button size="small" @click="retryPlay">重试</el-button>
+          <el-button size="small" @click="retryPlay">{{ $t('drive.8cba8cdf') }}</el-button>
         </div>
       </div>
       <template #footer>
         <a v-if="playing" class="web-link" :href="baiduPanWebUrl(playing.path, true)" target="_blank" rel="noopener">
-          在百度网盘网页版打开
+          {{ $t('drive.c511adb4') }}
         </a>
-        <el-button @click="playerVisible = false">关闭</el-button>
+        <el-button @click="playerVisible = false">{{ $t('drive.f46646e4') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -870,12 +869,13 @@ function fmtTime(epoch: number) {
   align-items: center;
   gap: 10px;
   padding: 0 16px;
-  background: #fff;
+  background: var(--v2n-panel);
   border-bottom: 1px solid var(--v2n-border, #e5e7eb);
 }
 .drive-title {
   font-weight: 600;
   font-size: 16px;
+  color: var(--v2n-heading);
 }
 .drive-actions {
   margin-left: auto;
@@ -897,7 +897,7 @@ function fmtTime(epoch: number) {
   height: 240px;
 }
 .panel {
-  background: #fff;
+  background: var(--v2n-panel);
   border: 1px solid var(--v2n-border, #e5e7eb);
   border-radius: 12px;
 }
@@ -916,15 +916,15 @@ function fmtTime(epoch: number) {
 }
 .login-tabs button {
   border: 1px solid var(--v2n-border, #e5e7eb);
-  background: #fff;
+  background: var(--v2n-panel);
   border-radius: 8px;
   padding: 8px 16px;
   cursor: pointer;
   color: var(--v2n-text, #222);
 }
 .login-tabs button.on {
-  background: #2a6df4;
-  border-color: #2a6df4;
+  background: var(--v2n-accent);
+  border-color: var(--v2n-accent);
   color: #fff;
 }
 .qr-box {
@@ -937,9 +937,9 @@ function fmtTime(epoch: number) {
 .qr-img {
   width: 220px;
   height: 220px;
-  border: 1px solid #eee;
+  border: 1px solid var(--v2n-border, #e5e7eb);
   border-radius: 10px;
-  background: #fff;
+  background: #fff; /* 二维码必须白底（深色主题下也不能变暗） */
 }
 .qr-empty {
   width: 220px;
@@ -947,29 +947,30 @@ function fmtTime(epoch: number) {
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #999;
-  border: 1px dashed #ddd;
+  color: var(--v2n-text-dim);
+  border: 1px dashed var(--v2n-border, #e5e7eb);
   border-radius: 10px;
 }
 .qr-status {
   font-size: 14px;
-  color: #666;
+  color: var(--v2n-text-dim);
   min-height: 20px;
 }
 .qr-status.ok {
-  color: #157a35;
+  color: var(--el-color-success, #157a35);
 }
 .qr-status.warn {
-  color: #c0392b;
+  color: var(--el-color-danger, #c0392b);
 }
 .login-tip {
   font-size: 13px;
   line-height: 1.8;
-  color: #777;
+  color: var(--v2n-text-dim);
   margin: 14px 0 0;
 }
 .login-tip code {
-  background: #f2f3f5;
+  background: var(--v2n-panel-2);
+  color: var(--v2n-text);
   padding: 1px 4px;
   border-radius: 4px;
 }
@@ -996,7 +997,7 @@ function fmtTime(epoch: number) {
 .crumb {
   border: none;
   background: none;
-  color: #2a6df4;
+  color: var(--v2n-accent);
   cursor: pointer;
   padding: 2px 4px;
   font-size: 14px;
@@ -1009,14 +1010,15 @@ function fmtTime(epoch: number) {
   text-decoration: underline;
 }
 .crumb-sep {
-  color: #bbb;
+  color: var(--v2n-text-dim);
+  opacity: 0.6;
 }
 .only-video {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   font-size: 13px;
-  color: #666;
+  color: var(--v2n-text-dim);
   flex: none;
 }
 .drive-error {
@@ -1028,14 +1030,14 @@ function fmtTime(epoch: number) {
 .drive-empty {
   padding: 60px 16px;
   text-align: center;
-  color: #999;
+  color: var(--v2n-text-dim);
 }
 .file-row {
   display: flex;
   align-items: center;
   gap: 12px;
   padding: 10px 14px;
-  border-bottom: 1px solid #f1f2f4;
+  border-bottom: 1px solid color-mix(in srgb, var(--v2n-border, #e5e7eb) 65%, transparent);
   cursor: default;
 }
 .file-row:last-child {
@@ -1047,13 +1049,15 @@ function fmtTime(epoch: number) {
 }
 .file-row.dir:hover,
 .file-row.video:hover {
-  background: #f7f9ff;
+  background: var(--v2n-panel-2);
 }
 .file-row.batch-mode {
   cursor: pointer;
 }
-.file-row.picked {
-  background: #eef4ff;
+.file-row.picked,
+.file-row.dir.picked,
+.file-row.video.picked {
+  background: color-mix(in srgb, var(--v2n-accent) 14%, transparent);
 }
 .row-check {
   flex: none;
@@ -1068,17 +1072,17 @@ function fmtTime(epoch: number) {
   align-items: center;
   gap: 10px;
   padding: 10px 16px;
-  background: #fff;
+  background: var(--v2n-panel);
   border-top: 1px solid var(--v2n-border, #e5e7eb);
 }
 .batch-count {
   font-size: 13px;
-  color: #666;
+  color: var(--v2n-text-dim);
   white-space: nowrap;
 }
 .batch-text {
   font-size: 12px;
-  color: #2a6df4;
+  color: var(--v2n-accent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1088,12 +1092,12 @@ function fmtTime(epoch: number) {
 }
 .file-ico {
   flex: none;
-  color: #2a6df4;
+  color: var(--v2n-accent);
   display: flex;
   align-items: center;
 }
 .file-row.dir .file-ico {
-  color: #e6a23c;
+  color: var(--el-color-warning, #e6a23c);
 }
 .file-main {
   flex: 1;
@@ -1101,14 +1105,14 @@ function fmtTime(epoch: number) {
 }
 .file-name {
   font-size: 14px;
-  color: #222;
+  color: var(--v2n-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .file-meta {
   font-size: 12px;
-  color: #999;
+  color: var(--v2n-text-dim);
   margin-top: 2px;
 }
 .file-actions {
@@ -1121,12 +1125,12 @@ function fmtTime(epoch: number) {
   margin-left: 0;
 }
 .row-link {
-  color: #999;
+  color: var(--v2n-text-dim);
   display: inline-flex;
   padding: 4px;
 }
 .row-link:hover {
-  color: #2a6df4;
+  color: var(--v2n-accent);
 }
 .player-wrap {
   background: #000;
@@ -1144,10 +1148,10 @@ function fmtTime(epoch: number) {
   display: flex;
   gap: 10px;
   align-items: center;
-  background: #fff;
+  background: var(--v2n-panel);
 }
 .web-link {
-  color: #2a6df4;
+  color: var(--v2n-accent);
   font-size: 13px;
   margin-right: 12px;
 }

@@ -1,10 +1,13 @@
 import { reactive } from 'vue'
 import { getSettings, saveSettings } from '@/api/settings'
+import { normalizeLanguagePair } from '@/utils/learnLanguage'
 
 /**
  * 学习模式偏好（跨组件共享的轻量 store）：
  * 设置页保存后同步更新；播放器/查词悬浮窗等直接读取，避免逐层传 props。
- * - nativeLang：母语（zh/en/ja/ko，AI 讲解语言参考）
+ * - nativeLang：第一语言（zh/en/ja/ko，AI 讲解与默认总结输出参考）
+ * - secondLang：第二语言（zh/en/ja/ko，默认 en，仅总结/导图翻译目标语言，#105）
+ * - summaryVideoLanguageDefault：总结/导图默认用视频语言生成（默认 false=第一语言，#105）
  * - repeatCount：单句复读遍数（0=手动停止，1-9=复读 N 遍后自动下一句）
  * - pauseHidden：播放器切到后台自动暂停（学习模式生效）
  * - pronVoice：查词自动发音（us 美音默认 / uk 英音 / off 关闭）
@@ -13,6 +16,10 @@ import { getSettings, saveSettings } from '@/api/settings'
 export const learnPrefs = reactive({
   loaded: false,
   nativeLang: 'zh',
+  secondLang: 'en',
+  summaryVideoLanguageDefault: false,
+  /** 翻译同步开关（#105）：原文译文同时修改自动按最后修改侧同步 */
+  translationAutoSync: false,
   repeatCount: 0,
   /** 复读完后的停顿秒数（0=无停顿） */
   repeatPauseSec: 0,
@@ -29,7 +36,11 @@ export const learnPrefs = reactive({
 export async function loadLearnPrefs() {
   try {
     const s = await getSettings()
-    learnPrefs.nativeLang = s.learnNativeLang || 'zh'
+    const pair = normalizeLanguagePair(s.learnNativeLang, s.learnSecondLang)
+    learnPrefs.nativeLang = pair.first
+    learnPrefs.secondLang = pair.second
+    learnPrefs.summaryVideoLanguageDefault = !!s.summaryVideoLanguageDefault
+    learnPrefs.translationAutoSync = !!s.translationAutoSync
     learnPrefs.repeatCount = s.learnRepeatCount ?? 0
     learnPrefs.repeatPauseSec = s.learnRepeatPauseSec ?? 0
     learnPrefs.pauseHidden = !!s.learnPauseHidden
@@ -77,6 +88,9 @@ export async function setVocabAutoPron(v: boolean) {
 /** 设置页保存后同步内存态 */
 export function applyLearnPrefs(p: Partial<typeof learnPrefs>) {
   if (p.nativeLang !== undefined) learnPrefs.nativeLang = p.nativeLang
+  if (p.secondLang !== undefined) learnPrefs.secondLang = p.secondLang
+  if (p.summaryVideoLanguageDefault !== undefined) learnPrefs.summaryVideoLanguageDefault = p.summaryVideoLanguageDefault
+  if (p.translationAutoSync !== undefined) learnPrefs.translationAutoSync = p.translationAutoSync
   if (p.repeatCount !== undefined) learnPrefs.repeatCount = p.repeatCount
   if (p.repeatPauseSec !== undefined) learnPrefs.repeatPauseSec = p.repeatPauseSec
   if (p.pauseHidden !== undefined) learnPrefs.pauseHidden = p.pauseHidden

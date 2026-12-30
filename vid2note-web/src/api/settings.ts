@@ -28,6 +28,14 @@ export const pollCookieQr = (ticket: string) =>
 
 export const getSettings = () => http.get<SettingsVO>('/settings')
 
+/** Tailscale 远程入口自动检测（#99 2026-12-26）：只读；未检测到返回 {detected:false,url:null} */
+export const getTailscaleStatus = () =>
+  http.get<{ detected: boolean; url: string | null }>('/settings/tailscale-status')
+
+/** 局域网二维码地址状态探测：后端探测 8443 可达性与证书 SAN 是否覆盖该 IP */
+export const getLanStatus = (ip: string) =>
+  http.get<{ ip: string; reachable: boolean; certMatchesIp: boolean; message: string }>('/settings/lan-status', { params: { ip } })
+
 /** 基础设置（Cookie/行为开关/查词来源）；LLM/ASR 供应商配置走 api/providers */
 export const saveSettings = (body: {
   bilibiliCookie?: string
@@ -49,6 +57,12 @@ export const saveSettings = (body: {
   bilingualSubAuto?: boolean
   /** 总结定位时间戳格式：point=单点（默认）/ range=时间段 */
   summaryTsMode?: 'point' | 'range'
+  /** 总结方式（2026-12-28）：full=全文单次（默认）/ chunked=分段摘要 */
+  summaryMode?: 'full' | 'chunked'
+  /** 总结/导图默认语言（2026-12-28 #105）：true=视频语言，false=第一语言 */
+  summaryVideoLanguageDefault?: boolean
+  /** 翻译同步（#105）：原文与译文同时修改时自动按最后修改侧同步（默认关） */
+  translationAutoSync?: boolean
   regenClearLearn?: boolean
   regenClearPrompt?: boolean
   /** 本地媒体库根目录（换行分隔 Windows 路径；不传=保持原值，空串=恢复默认） */
@@ -63,6 +77,8 @@ export const saveSettings = (body: {
   clearBaidu?: boolean
   // 学习模式设置（不传=保持不变）
   learnNativeLang?: 'zh' | 'en' | 'ja' | 'ko'
+  /** 第二语言（2026-12-28 #105）：仅总结/导图翻译目标语言；与第一语言不能相同 */
+  learnSecondLang?: 'zh' | 'en' | 'ja' | 'ko'
   learnRepeatCount?: number
   learnRepeatPauseSec?: number
   learnPauseHidden?: boolean
@@ -86,6 +102,10 @@ export const saveSettings = (body: {
   punctPreferAsr?: boolean
   /** 关注回填条数（#47，默认 10）：关注创作者时默认回填最近 N 条 */
   followBackfill?: number
+  /** AI 助手名称（2026-12-18）：不传=保持原值；默认 Vino，≤20 字 */
+  aiName?: string
+  /** 空会话推荐问题（2026-12-18）：不传=保持原值；空数组=清空；最多 20 条、单条 ≤120 字 */
+  aiSuggestions?: string[]
 }) => http.put<void>('/settings', body)
 
 export const testLlm = (body: { baseUrl?: string; model?: string; apiKey?: string }) =>

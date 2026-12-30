@@ -51,7 +51,6 @@ public class UserController {
         u = new User();
         u.setId(LocalUserFilter.LOCAL_USER_ID);
         u.setAccountId("local");
-        u.setPasswordHash("");
         u.setNickname("本地用户");
         u.setStatus(1);
         u.setRole(User.ROLE_ADMIN);

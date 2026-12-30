@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, ref, watch } from 'vue'
 import { listTemplates } from '@/api/templates'
 import type { SummaryTemplateVO } from '@/api/types'
@@ -7,9 +8,9 @@ import type { SummaryTemplateVO } from '@/api/types'
  * 「生成前选总结模板」弹窗（2026-12-08 用户需求）。
  *
  * 使用场景：订阅→动态、创作者频道页→回填的历史视频，点「生成」时先让用户挑模板。
- * 由 设置→常规「生成时选择总结模板」开关控制是否弹（默认关=直接用默认模板）。
+ * 由 设置→常规「生成时选择总结模板」开关控制是否弹（默认关=直接用标准总结）。
  *
- * 选项口径与工作台创建框的 TemplateSelect 保持一致（0=默认 / -2=内容总结 / -1=灵活总结 / >0=自定义），
+ * 选项口径与工作台创建框的 TemplateSelect 保持一致（0=标准总结 / -1=灵活总结 / >0=自定义），
  * 但这里是**一次性选择**、不写 localStorage——批量生成场景下弹一次对整批生效，
  * 用户下次未必还想用同一个模板，静默记忆反而容易选错。
  */
@@ -30,12 +31,11 @@ const templates = ref<SummaryTemplateVO[]>([])
 const selected = ref<number>(0)
 const loading = ref(false)
 
-/** 固定在上面的内置三项（与 TemplateSelect 同序：默认 → 内容总结 → 灵活总结） */
-const builtins = [
-  { id: 0, label: '默认模板' },
-  { id: -2, label: '内容总结' },
-  { id: -1, label: '灵活总结' },
-]
+/** 固定在上面的内置两项（与 TemplateSelect 同序：标准总结 → 灵活总结） */
+const builtins = computed(() => [
+  { id: 0, label: tr('follow.3de97587') },
+  { id: -1, label: tr('follow.e7ba86ba') },
+])
 const customs = computed(() => templates.value.filter((t) => t.id > 0))
 
 watch(visible, async (v) => {
@@ -63,11 +63,10 @@ function confirm() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="选择总结模板" width="420px" append-to-body :persistent="false" @close="onClose">
+  <el-dialog v-model="visible" :title="$t('follow.d8e8d4a6')" width="420px" append-to-body :persistent="false" @close="onClose">
     <div class="tpl-pick-body">
       <div class="tpl-pick-hint">
-        生成后按所选模板出总结<template v-if="(props.count || 0) > 1">，<b>将用于这 {{ props.count }} 条</b></template>。
-        不想每次都选可在 设置 → 常规 关掉「生成时选择总结模板」。
+        {{ $t('follow.30873dae') }}<template v-if="(props.count || 0) > 1">{{ $t('common.punct.comma') }}<b>{{ $t('follow.f429b042') }} {{ props.count }} {{ $t('follow.6198af1b') }}</b></template>{{ $t('follow.d9d14031') }}
       </div>
       <el-radio-group v-model="selected" class="tpl-pick-group">
         <el-radio v-for="b in builtins" :key="b.id" :value="b.id" class="tpl-pick-item">
@@ -80,11 +79,11 @@ function confirm() {
           </el-radio>
         </template>
       </el-radio-group>
-      <div v-if="loading" class="tpl-pick-loading">模板加载中…</div>
+      <div v-if="loading" class="tpl-pick-loading">{{ $t('follow.df768c1f') }}</div>
     </div>
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" @click="confirm">生成</el-button>
+      <el-button @click="visible = false">{{ $t('follow.be329399') }}</el-button>
+      <el-button type="primary" @click="confirm">{{ $t('follow.a328d9a7') }}</el-button>
     </template>
   </el-dialog>
 </template>

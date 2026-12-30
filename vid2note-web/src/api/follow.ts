@@ -1,4 +1,5 @@
 import { http } from './http'
+import { httpsSafeUrl } from '@/utils/mediaUrl'
 
 /** 关注/追更（#47 2026-12-05）——只探测不建任务，所有条目由用户逐条确认后才生成 */
 
@@ -18,6 +19,23 @@ export interface FollowSub {
   /** 1=置顶（2026-12-05-7）：置顶项整体排前，置顶内仍可按拖动顺序排列 */
   pinned: number
   sortOrder: number | null
+  /** 取消订阅可处理任务数（2026-12-26）：仅未删除、非 manual 复用、未被其它订阅/合集共用的任务 */
+  generatedTaskCount?: number | null
+}
+
+/** 取消订阅时已生成任务的处理方式（2026-12-26）：none=保持旧行为不处理；move=移入工作台分组；delete=同时删除 */
+export type UnsubscribeTaskAction = 'none' | 'move' | 'delete'
+export type UnsubscribeGroupMode = 'merge' | 'new'
+export interface UnsubscribeOptions {
+  generatedTaskAction?: UnsubscribeTaskAction
+  groupMode?: UnsubscribeGroupMode
+}
+
+function unsubscribeParams(opts?: UnsubscribeOptions): Record<string, string> | undefined {
+  if (!opts) return undefined
+  const params: Record<string, string> = { generatedTaskAction: opts.generatedTaskAction || 'none' }
+  if (opts.groupMode) params.groupMode = opts.groupMode
+  return params
 }
 
 export interface FollowVideo {
@@ -38,6 +56,8 @@ export interface FollowVideo {
    *  服务端后台正在换成视频页原始标题——前端看到就隔几秒静默刷新（usePendingTitleRefresh）。B站 条目恒为 false */
   titlePending?: boolean
   taskId: number | null
+  /** 已查看时间（仅 state='new' 有意义；null=未读） */
+  viewedAt: string | null
   createdAt: string | null
 }
 
@@ -70,7 +90,10 @@ export interface FollowCheckDueResult {
   results: FollowSubCheck[]
 }
 
-export const listFollowSubs = () => http.get<FollowSub[]>('/follow/subs')
+export const listFollowSubs = (includeCollectionVideos?: boolean) =>
+  http.get<FollowSub[]>('/follow/subs', {
+    params: includeCollectionVideos == null ? undefined : { includeCollectionVideos },
+  })
 
 /** backfill>0 时同时回填最近 N 条（默认 10，可在设置里调） */
 export const addFollowSub = (body: {
@@ -82,7 +105,8 @@ export const addFollowSub = (body: {
   backfill?: number
 }) => http.post<FollowSub>('/follow/subs', body)
 
-export const removeFollowSub = (id: number) => http.delete<void>(`/follow/subs/${id}`)
+export const removeFollowSub = (id: number, opts?: UnsubscribeOptions) =>
+  http.delete<void>(`/follow/subs/${id}`, unsubscribeParams(opts) ? { params: unsubscribeParams(opts) } : undefined)
 
 export const setFollowSubEnabled = (id: number, enabled: boolean) =>
   http.post<FollowSub>(`/follow/subs/${id}/enabled`, null, { params: { enabled } })
@@ -92,9 +116,9 @@ export const setFollowSubEnabled = (id: number, enabled: boolean) =>
 export const checkFollowSub = (id: number, force = false) =>
   http.post<FollowCheckResult>(`/follow/subs/${id}/check`, null, { params: force ? { force } : undefined })
 
-/** 批量检查所有「冷却已过」的启用订阅（2026-12-11 提速）：
- *  B站串行限频、YouTube 并行；单次最多 10 个。整体一次 HTTP，耗时主要在平台侧拉列表。 */
-export const checkFollowDue = () => http.post<FollowCheckDueResult>('/follow/subs/check-due')
+/** 批量检查启用订阅：自动检查走冷却/退避/每页上限；force=true（手动「检查更新」）选择全部启用项并绕过限制。 */
+export const checkFollowDue = (force = false) =>
+  http.post<FollowCheckDueResult>('/follow/subs/check-due', null, { params: force ? { force } : undefined })
 
 export const backfillFollowSub = (id: number, n: number) =>
   http.post<FollowCheckResult>(`/follow/subs/${id}/backfill`, null, { params: { n } })
@@ -112,16 +136,25 @@ export interface FollowInbox {
   skipDays: number
 }
 
-export const listFollowInbox = (limit = 200) =>
-  http.get<FollowInbox>('/follow/inbox', { params: { limit } })
+export const listFollowInbox = (limit = 200, includeCollectionVideos?: boolean) =>
+  http.get<FollowInbox>('/follow/inbox', {
+    params: includeCollectionVideos == null ? { limit } : { limit, includeCollectionVideos },
+  })
 
-export const followBadge = () => http.get<{ newCount: number }>('/follow/badge')
+export const followBadge = (includeCollectionVideos?: boolean) =>
+  http.get<{ newCount: number; collectionNewCount?: number }>('/follow/badge', {
+    params: includeCollectionVideos == null ? undefined : { includeCollectionVideos },
+  })
 
-export const setFollowVideoState = (id: number, state: 'new' | 'skipped') =>
+export const setFollowVideoState = (id: number, state: 'new' | 'skipped' | 'viewed') =>
   http.post<void>(`/follow/videos/${id}/state`, null, { params: { state } })
 
+/** 批量标记动态收件箱未读 new 为已查看；all=true 全部，否则只标 ids。返回实际标记条数。 */
+export const markFollowInboxViewed = (body?: { ids?: number[]; all?: boolean }) =>
+  http.post<number>('/follow/inbox/mark-viewed', body ?? null)
+
 /** 用户点「生成」才建任务（返回任务 id）。
- *  templateId（2026-12-08）：总结模板；null/0=默认五段，-2=内容总结，-1=灵活总结，>0=自定义。
+ *  templateId（2026-12-08）：总结模板；null/0=标准总结，-1=灵活总结，>0=自定义（-2 内容总结已下线按标准总结）。
  *  由「生成时选模板」弹窗传入；开关关闭时传工作台左侧当前选中的模板（2026-12-09 用户口径）。 */
 export const createTaskFromFollowVideo = (id: number, templateId?: number | null) =>
   http.post<number>(`/follow/videos/${id}/create-task`, null, {
@@ -156,7 +189,7 @@ export const listFollowBacklog = (subId: number, limit = 100) =>
  * 只有 platform=youtube 需要这套；B站 等国内可达的封面直接用原 URL。
  */
 export function coverDirect(v: Pick<FollowVideo, 'platform' | 'cover'>): string {
-  const u = (v.cover || '').trim()
+  const u = httpsSafeUrl(v.cover)
   if (!u) return ''
   return /^(https?:)?\/\//i.test(u) ? u : ''
 }

@@ -1,0 +1,47 @@
+/* #113 播放器总结/导图双语言按钮 + 条件性原文按钮（scoped，随 Player.vue 同作用域加载）
+   原生 button 避免 icon 模式隐藏文字徽标；激活态高亮 + loading spinner 由模板控制 */
+/* #113 总结/导图双语言按钮 + 条件性原文按钮：原生 button 以免 icon 模式隐藏文字徽标 */
+.tabs-regen .sum-lang-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 24px;
+  padding: 5px 4px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--v2n-text, #303133);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+.tabs-regen .sum-lang-btn:hover:not(:disabled) {
+  color: var(--v2n-accent, #3a6ff0);
+  background: rgba(58, 111, 240, 0.08);
+}
+.tabs-regen .sum-lang-btn.is-active {
+  color: var(--v2n-accent, #3a6ff0);
+  background: rgba(58, 111, 240, 0.14);
+  font-weight: 600;
+}
+.tabs-regen .sum-lang-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.tabs-regen .sum-lang-btn .lang-badge {
+  display: inline-block;
+  white-space: nowrap;
+}
+@media (max-width: 768px) {
+  .tabs-regen .sum-lang-btn {
+    min-width: 22px;
+    padding: 5px 2px;
+  }
+}
+
+/* 英文页签（Overview/Summary/Mindmap/Quick note）更宽：图标态给页签预留 400px，工具图标放不下时横向滑动而不压页签 */
+.tabs-panel.sum-head-en.sum-head-icon .tabs-regen {
+  max-width: calc(100% - 400px);
+}

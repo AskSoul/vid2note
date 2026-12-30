@@ -316,7 +316,7 @@ public class DictLibraryService {
             return out;
         }
         ensureUsColumn(db.toString());
-        try (Connection conn = openReadOnly(db.toString())) {
+        try (Connection conn = DictSqliteSupport.openReadOnly(db.toString())) {
             if (conn == null) {
                 return out;
             }
@@ -358,7 +358,7 @@ public class DictLibraryService {
                 break;
             }
             ensureUsColumn(d.getDbPath());
-            try (Connection conn = openReadOnly(d.getDbPath())) {
+            try (Connection conn = DictSqliteSupport.openReadOnly(d.getDbPath())) {
                 if (conn == null) {
                     continue;
                 }
@@ -382,15 +382,6 @@ public class DictLibraryService {
     }
 
     /** 已确认存在 us_phonetic 列的词典文件（存量库首次访问时 ALTER 补齐） */
-    /** SQLite 连接串统一附 busy_timeout：词典维护线程/LLM 生成/查词自愈多写者并发时避免偶发 database is locked */
-    static String sqliteUrl(Path db) {
-        return "jdbc:sqlite:" + db + "?busy_timeout=10000";
-    }
-
-    static String sqliteUrl(String dbPath) {
-        return "jdbc:sqlite:" + dbPath + "?busy_timeout=10000";
-    }
-
     private final java.util.Set<String> usColumnEnsured =
             java.util.Collections.synchronizedSet(new java.util.HashSet<>());
 
@@ -403,7 +394,7 @@ public class DictLibraryService {
             if (usColumnEnsured.contains(dbPath)) {
                 return;
             }
-            try (Connection conn = DriverManager.getConnection(sqliteUrl(dbPath));
+            try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(dbPath));
                  Statement st = conn.createStatement();
                  ResultSet rs = st.executeQuery("PRAGMA table_info(entries)")) {
                 boolean has = false;
@@ -428,10 +419,6 @@ public class DictLibraryService {
 
     // ================= 词频数据（难度定级 LevelService 数据源，2026-11-15） =================
 
-    /** 词条频率信息（难度定级用）：exchange 供词头还原（0: 原形），bnc/frq=语料频率排名（NULL=无），tags=考纲标签（空格分隔） */
-    public record RankRow(String word, String exchange, Integer bnc, Integer frq, String tag) {
-    }
-
     /** 已确认存在词频列的词典文件（存量库首次访问时 ALTER 补齐） */
     private final java.util.Set<String> freqColumnsEnsured =
             java.util.Collections.synchronizedSet(new java.util.HashSet<>());
@@ -445,29 +432,11 @@ public class DictLibraryService {
             if (freqColumnsEnsured.contains(dbPath)) {
                 return;
             }
-            try (Connection conn = DriverManager.getConnection(sqliteUrl(dbPath))) {
-                ensureFreqColumns(conn);
+            try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(dbPath))) {
+                DictSqliteSupport.ensureFreqColumns(conn);
                 freqColumnsEnsured.add(dbPath);
             } catch (Exception e) {
                 log.warn("词频列检查失败（下次重试）: {} -> {}", dbPath, e.getMessage());
-            }
-        }
-    }
-
-    /** 词频三列补齐（连接已就绪版，单测直接可用）：按 PRAGMA table_info 逐列检查后 ALTER */
-    static void ensureFreqColumns(Connection conn) throws Exception {
-        try (Statement st = conn.createStatement();
-             ResultSet rs = st.executeQuery("PRAGMA table_info(entries)")) {
-            java.util.Set<String> have = new java.util.HashSet<>();
-            while (rs.next()) {
-                have.add(rs.getString("name").toLowerCase(Locale.ROOT));
-            }
-            for (String[] col : new String[][]{{"bnc", "INTEGER"}, {"frq", "INTEGER"}, {"tags", "TEXT"}}) {
-                if (!have.contains(col[0])) {
-                    try (Statement alt = conn.createStatement()) {
-                        alt.execute("ALTER TABLE entries ADD COLUMN " + col[0] + " " + col[1]);
-                    }
-                }
             }
         }
     }
@@ -497,8 +466,8 @@ public class DictLibraryService {
             }
             try {
                 long n;
-                try (Connection conn = DriverManager.getConnection(sqliteUrl(db.toString()))) {
-                    n = backfillFreqFromCsv(conn, resolveFreqCsv());
+                try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(db.toString()))) {
+                    n = DictSqliteSupport.backfillFreqFromCsv(conn, resolveFreqCsv());
                 }
                 Files.writeString(freqBackfillFlag(), String.valueOf(n));
                 log.info("内置词典词频回填完成: {} 条", n);
@@ -555,66 +524,10 @@ public class DictLibraryService {
         throw new IllegalStateException("词频源 CSV 全部下载失败：" + (last == null ? "未知" : last.getMessage()));
     }
 
-    /** 从 ECDICT CSV 流式回填词频三列：逐词 UPDATE（不重建表，translation/exchange 等现有数据不动）。
-     *  返回更新行数；CSV 列缺失该词的频率时清为 NULL（保证重跑幂等一致） */
-    static long backfillFreqFromCsv(Connection conn, Path csv) throws Exception {
-        long updated = 0;
-        try (BufferedReader reader = new BufferedReader(new java.io.InputStreamReader(Files.newInputStream(csv), StandardCharsets.UTF_8));
-             Statement st = conn.createStatement()) {
-            st.execute("PRAGMA journal_mode=OFF");
-            st.execute("PRAGMA synchronous=OFF");
-            String header = reader.readLine();
-            if (header == null) {
-                throw new IllegalStateException("词频源 CSV 为空");
-            }
-            int iWord = -1, iBnc = -1, iFrq = -1, iTag = -1;
-            String[] cols = parseCsvLine(header).toArray(new String[0]);
-            for (int i = 0; i < cols.length; i++) {
-                String c = cols[i].trim().toLowerCase(Locale.ROOT);
-                switch (c) {
-                    case "word" -> iWord = i;
-                    case "bnc" -> iBnc = i;
-                    case "frq" -> iFrq = i;
-                    case "tag" -> iTag = i;
-                    default -> { }
-                }
-            }
-            if (iWord < 0) {
-                throw new IllegalStateException("词频源 CSV 缺 word 列");
-            }
-            try (PreparedStatement ps = conn.prepareStatement(
-                    "UPDATE entries SET bnc = ?, frq = ?, tags = ? WHERE word = ? COLLATE NOCASE")) {
-                String line;
-                int inBatch = 0;
-                while ((line = reader.readLine()) != null) {
-                    if (line.isBlank()) continue;
-                    List<String> f = parseCsvLine(line);
-                    if (f.size() <= iWord) continue;
-                    Integer bnc = iBnc >= 0 && iBnc < f.size() ? tryParseInt(f.get(iBnc)) : null;
-                    Integer frq = iFrq >= 0 && iFrq < f.size() ? tryParseInt(f.get(iFrq)) : null;
-                    String tags = iTag >= 0 && iTag < f.size() ? f.get(iTag).trim() : null;
-                    if (bnc == null) ps.setNull(1, java.sql.Types.INTEGER); else ps.setInt(1, bnc);
-                    if (frq == null) ps.setNull(2, java.sql.Types.INTEGER); else ps.setInt(2, frq);
-                    ps.setString(3, tags == null || tags.isEmpty() ? null : tags);
-                    ps.setString(4, f.get(iWord).trim());
-                    ps.addBatch();
-                    if (++inBatch >= BATCH) {
-                        updated += java.util.Arrays.stream(ps.executeBatch()).sum();
-                        inBatch = 0;
-                    }
-                }
-                if (inBatch > 0) {
-                    updated += java.util.Arrays.stream(ps.executeBatch()).sum();
-                }
-            }
-        }
-        return updated;
-    }
-
     /** 内置库批量查词频（LevelService 定级数据源）：单连接逐词 + 屈折还原候选，
      *  key=查询词小写，值=首个命中候选行的频率信息（可能来自原形行——ECDICT 变形词行 exchange 0: 指回原形） */
-    public Map<String, RankRow> rankTagsBatch(List<String> words) {
-        Map<String, RankRow> out = new java.util.LinkedHashMap<>();
+    public Map<String, DictSqliteSupport.RankRow> rankTagsBatch(List<String> words) {
+        Map<String, DictSqliteSupport.RankRow> out = new java.util.LinkedHashMap<>();
         if (words == null || words.isEmpty()) {
             return out;
         }
@@ -623,7 +536,7 @@ public class DictLibraryService {
             return out;
         }
         ensureFreqColumns(db.toString());
-        try (Connection conn = DriverManager.getConnection(sqliteUrl(db.toString()))) {
+        try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(db.toString()))) {
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT word, exchange, bnc, frq, tags FROM entries WHERE word = ? COLLATE NOCASE LIMIT 1")) {
                 for (String w : words) {
@@ -631,7 +544,7 @@ public class DictLibraryService {
                     if (out.containsKey(key)) {
                         continue;
                     }
-                    RankRow row = rankQuery(ps, w);
+                    DictSqliteSupport.RankRow row = DictSqliteSupport.rankQuery(ps, w);
                     if (row != null) {
                         out.put(key, row);
                     }
@@ -639,66 +552,6 @@ public class DictLibraryService {
             }
         } catch (Exception e) {
             log.warn("内置词典词频批量查询失败: {}", e.getMessage());
-        }
-        return out;
-    }
-
-    /**
-     * 词频候选查询：原词 + 屈折还原 + 缩写展开依次试；首个「有频率信息」的行优先返回，
-     * 全部无信息时退回首个命中行（exchange 0: 原形由 LevelService 二次跟进）。
-     * 背景：ECDICT 屈折形/缩写词条（has、it's、things）行存在但 bnc/frq/tags 全空，
-     * 首行即停会把超常用词误判 C2——has 候选里的 ha 之外还须跟进 exchange 0:have。
-     */
-    static RankRow rankQuery(PreparedStatement ps, String word) throws Exception {
-        List<String> candidates = new ArrayList<>(wordCandidates(word));
-        candidates.addAll(contractionCandidates(word));
-        RankRow fallback = null;
-        for (String cand : candidates) {
-            ps.setString(1, cand);
-            try (ResultSet rs = ps.executeQuery()) {
-                if (!rs.next()) {
-                    continue;
-                }
-                int bnc = rs.getInt("bnc");
-                Integer bncVal = rs.wasNull() || bnc <= 0 ? null : bnc;
-                int frq = rs.getInt("frq");
-                Integer frqVal = rs.wasNull() || frq <= 0 ? null : frq;
-                String tags = rs.getString("tags");
-                RankRow row = new RankRow(rs.getString(1), rs.getString(2), bncVal, frqVal, tags);
-                if (bncVal != null || frqVal != null || (tags != null && !tags.isBlank())) {
-                    return row;
-                }
-                if (fallback == null) {
-                    fallback = row;
-                }
-            }
-        }
-        return fallback;
-    }
-
-    /** 疑难不规则缩写映射（strip 后不成词的） */
-    private static final Map<String, String> CONTRACTION_FIX = Map.of(
-            "won't", "will", "can't", "can", "shan't", "shall");
-
-    /**
-     * 缩写展开候选（难度定级专用，查词路径不动）：it's→it、don't→do、you're→you、i'm→i、we've→we、
-     * you'd→you。仅产级用——口语高频缩写在 ECDICT 无频率行且无 exchange，不展开则全部误判 C2。
-     */
-    static List<String> contractionCandidates(String word) {
-        String w = word == null ? "" : word.trim().toLowerCase(Locale.ROOT);
-        List<String> out = new ArrayList<>();
-        if (!w.contains("'")) {
-            return out;
-        }
-        String fixed = CONTRACTION_FIX.get(w);
-        if (fixed != null) {
-            out.add(fixed);
-            return out;
-        }
-        for (String suf : new String[]{"n't", "'re", "'ve", "'m", "'ll", "'d", "'"}) {
-            if (w.endsWith(suf) && w.length() > suf.length()) {
-                out.add(w.substring(0, w.length() - suf.length()));
-            }
         }
         return out;
     }
@@ -736,7 +589,7 @@ public class DictLibraryService {
             if (Files.exists(cefrFlag())) {
                 return true;
             }
-            try (Connection conn = DriverManager.getConnection(sqliteUrl(db))) {
+            try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(db))) {
                 try (Statement st = conn.createStatement()) {
                     st.execute("CREATE TABLE IF NOT EXISTS cefr(word TEXT PRIMARY KEY COLLATE NOCASE, level TEXT)");
                 }
@@ -791,7 +644,7 @@ public class DictLibraryService {
         if (words == null || words.isEmpty() || !ensureCefrTable()) {
             return out;
         }
-        try (Connection conn = DriverManager.getConnection(sqliteUrl(builtinDbPath().toString()))) {
+        try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(builtinDbPath().toString()))) {
             try (PreparedStatement ps = conn.prepareStatement(
                     "SELECT level FROM cefr WHERE word = ? COLLATE NOCASE LIMIT 1")) {
                 for (String w : words) {
@@ -802,8 +655,8 @@ public class DictLibraryService {
                     // 查询顺序：原词 → 屈折还原 → 缩写展开（CEFR-J 词头以原形/词条形态收录）
                     List<String> candidates = new ArrayList<>();
                     candidates.add(key);
-                    candidates.addAll(wordCandidates(key));
-                    candidates.addAll(contractionCandidates(key));
+                    candidates.addAll(DictSqliteSupport.wordCandidates(key));
+                    candidates.addAll(DictSqliteSupport.contractionCandidates(key));
                     for (String cand : candidates) {
                         ps.setString(1, cand);
                         try (ResultSet rs = ps.executeQuery()) {
@@ -821,38 +674,13 @@ public class DictLibraryService {
         return out;
     }
 
-    private static Integer tryParseInt(String s) {
-        if (s == null) return null;
-        String t = s.trim();
-        if (t.isEmpty()) return null;
-        try {
-            int v = Integer.parseInt(t);
-            return v > 0 ? v : null;
-        } catch (NumberFormatException e) {
-            return null;
-        }
-    }
-
-    /** 只读连接（词典可被音标补齐写入，不再用 immutable，避免读到旧页） */
-    public static Connection openReadOnly(String dbPath) {
-        if (dbPath == null || !Files.exists(Path.of(dbPath))) {
-            return null;
-        }
-        try {
-            java.net.URI uri = Path.of(dbPath).toUri();
-            return DriverManager.getConnection("jdbc:sqlite:file:" + uri.getRawPath() + "?mode=ro&busy_timeout=10000");
-        } catch (Exception e) {
-            return null;
-        }
-    }
-
     /** 单词查询入口：精确 → 常见屈折还原；servedWord 回传实际命中的词头 */
     private DictVO queryDict(String dbPath, String dictName, String word, String[] servedWord) {
         if (word == null || word.isBlank() || !Files.exists(Path.of(dbPath))) {
             return null;
         }
         ensureUsColumn(dbPath);
-        try (Connection conn = openReadOnly(dbPath)) {
+        try (Connection conn = DictSqliteSupport.openReadOnly(dbPath)) {
             if (conn == null) {
                 return null;
             }
@@ -929,7 +757,7 @@ public class DictLibraryService {
     private List<DictVO.WordForm> formsFromInflections(Connection conn, String word, String served) {
         try (PreparedStatement ps = conn.prepareStatement(
                 "SELECT exchange FROM entries WHERE word = ? COLLATE NOCASE LIMIT 1")) {
-            for (String cand : wordCandidates(word)) {
+            for (String cand : DictSqliteSupport.wordCandidates(word)) {
                 if (cand.equalsIgnoreCase(served)) {
                     continue;
                 }
@@ -949,48 +777,13 @@ public class DictLibraryService {
         return List.of();
     }
 
-    /** 原词 + 小写 + 常见屈折还原候选（'s/ies/es/s/ing/ed），查询与词形兜底共用 */
-    private static List<String> wordCandidates(String word) {
-        String w = word == null ? "" : word.trim();
-        List<String> candidates = new ArrayList<>();
-        if (w.isEmpty()) {
-            return candidates;
-        }
-        String lower = w.toLowerCase(Locale.ROOT);
-        candidates.add(w);
-        if (!lower.equals(w)) {
-            candidates.add(lower);
-        }
-        if (lower.endsWith("'s") && lower.length() > 2) {
-            candidates.add(lower.substring(0, lower.length() - 2));
-        }
-        if (lower.endsWith("ies") && lower.length() > 4) {
-            candidates.add(lower.substring(0, lower.length() - 3) + "y");
-        }
-        if (lower.endsWith("es") && lower.length() > 3) {
-            candidates.add(lower.substring(0, lower.length() - 2));
-        }
-        if (lower.endsWith("s") && !lower.endsWith("ss") && lower.length() > 2) {
-            candidates.add(lower.substring(0, lower.length() - 1));
-        }
-        if (lower.endsWith("ing") && lower.length() > 5) {
-            candidates.add(lower.substring(0, lower.length() - 3));
-            candidates.add(lower.substring(0, lower.length() - 3) + "e");
-        }
-        if (lower.endsWith("ed") && lower.length() > 4) {
-            candidates.add(lower.substring(0, lower.length() - 2));
-            candidates.add(lower.substring(0, lower.length() - 1));
-        }
-        return candidates;
-    }
-
     /** 候选词依次查询（原词 + 小写 + 常见屈折还原） */
     private DictVO queryCandidates(PreparedStatement ps, String dictName, String word) throws Exception {
         return queryCandidates(ps, dictName, word, null);
     }
 
     private DictVO queryCandidates(PreparedStatement ps, String dictName, String word, String[] servedWord) throws Exception {
-        List<String> candidates = wordCandidates(word);
+        List<String> candidates = DictSqliteSupport.wordCandidates(word);
         if (candidates.isEmpty()) {
             return null;
         }
@@ -1080,142 +873,6 @@ public class DictLibraryService {
                 senses, List.of(), null, parseForms(exchange), dictName);
     }
 
-    // ================= CMU 美式音标（BSD 可商用，13.4 万词，ARPAbet → IPA） =================
-
-    private static final Map<String, String> ARPABET_IPA = Map.ofEntries(
-            Map.entry("AA", "ɑ"), Map.entry("AE", "æ"), Map.entry("AH", "ʌ"), Map.entry("AO", "ɔ"),
-            Map.entry("AW", "aʊ"), Map.entry("AY", "aɪ"), Map.entry("B", "b"), Map.entry("CH", "tʃ"),
-            Map.entry("D", "d"), Map.entry("DH", "ð"), Map.entry("EH", "ɛ"), Map.entry("ER", "ɝ"),
-            Map.entry("EY", "eɪ"), Map.entry("F", "f"), Map.entry("G", "ɡ"), Map.entry("HH", "h"),
-            Map.entry("IH", "ɪ"), Map.entry("IY", "i"), Map.entry("JH", "dʒ"), Map.entry("K", "k"),
-            Map.entry("L", "l"), Map.entry("M", "m"), Map.entry("N", "n"), Map.entry("NG", "ŋ"),
-            Map.entry("OW", "oʊ"), Map.entry("OY", "ɔɪ"), Map.entry("P", "p"), Map.entry("R", "r"),
-            Map.entry("S", "s"), Map.entry("SH", "ʃ"), Map.entry("T", "t"), Map.entry("TH", "θ"),
-            Map.entry("UH", "ʊ"), Map.entry("UW", "u"), Map.entry("V", "v"), Map.entry("W", "w"),
-            Map.entry("Y", "j"), Map.entry("Z", "z"), Map.entry("ZH", "ʒ"));
-
-    /** ARPAbet 元音表（其余音素按辅音处理，用于音节首判定） */
-    private static final java.util.Set<String> ARPABET_VOWELS = java.util.Set.of(
-            "AA", "AE", "AH", "AO", "AW", "AY", "EH", "ER", "EY", "IH", "IY", "OW", "OY", "UH", "UW");
-
-    /** 合法音节首辅音丛：重音符归位到重读音节的音节首时按最长匹配切分音节界 */
-    private static final java.util.Set<String> LEGAL_ONSETS = java.util.Set.of(
-            "spl", "str", "spr", "skr", "skw", "skl",
-            "pl", "pr", "pj", "bl", "br", "bj", "tr", "tw", "tj", "dr", "dw", "dj",
-            "kl", "kr", "kj", "kw", "gl", "gr", "gj", "fl", "fr", "fj",
-            "sl", "sw", "sj", "sm", "sn", "sp", "st", "sk", "ʃr", "θr");
-
-    /**
-     * ARPAbet 音素序列 → IPA（AH0→ə、ER0→ɚ；重音 1→ˈ、2→ˌ）。
-     * 重音符放在重读音节的音节首而非元音前（ˈwɔtɚ 而非 wˈɔtɚ）：辅音丛按最长合法音节首切分，
-     * 切不开时重音符落在最后一个辅音之前（ɪɡˈzɪst）。
-     */
-    static String arpabetToIpa(List<String> phones) {
-        List<String> ipa = new ArrayList<>();
-        List<Boolean> vowel = new ArrayList<>();
-        List<Character> stress = new ArrayList<>();
-        for (String raw : phones) {
-            if (raw == null || raw.isBlank()) continue;
-            String phone = raw;
-            char st = 0;
-            char last = phone.charAt(phone.length() - 1);
-            if (last == '0' || last == '1' || last == '2') {
-                st = last == '1' ? 'ˈ' : last == '2' ? 'ˌ' : 0;
-                phone = phone.substring(0, phone.length() - 1);
-            }
-            String key = phone.toUpperCase(Locale.ROOT);
-            String p = ARPABET_IPA.get(key);
-            if (p == null) continue;
-            if (phone.equals("AH") && st == 0) p = "ə";
-            if (phone.equals("ER") && st == 0) p = "ɚ";
-            ipa.add(p);
-            vowel.add(ARPABET_VOWELS.contains(key));
-            stress.add(st);
-        }
-        StringBuilder sb = new StringBuilder();
-        List<Integer> clusterPos = new ArrayList<>();
-        List<String> clusterTok = new ArrayList<>();
-        for (int i = 0; i < ipa.size(); i++) {
-            if (!vowel.get(i)) {
-                clusterPos.add(sb.length());
-                clusterTok.add(ipa.get(i));
-                sb.append(ipa.get(i));
-                continue;
-            }
-            char st = stress.get(i);
-            if (st != 0) {
-                int onset = clusterTok.isEmpty() ? 0 : 1;
-                for (int len = Math.min(3, clusterTok.size()); len >= 2; len--) {
-                    String cand = String.join("", clusterTok.subList(clusterTok.size() - len, clusterTok.size()));
-                    if (LEGAL_ONSETS.contains(cand)) {
-                        onset = len;
-                        break;
-                    }
-                }
-                if (onset == 0) {
-                    sb.append(st);
-                } else {
-                    int at = clusterPos.get(clusterTok.size() - onset);
-                    sb.insert(at, st);
-                }
-            }
-            sb.append(ipa.get(i));
-            clusterPos.clear();
-            clusterTok.clear();
-        }
-        return sb.toString();
-    }
-
-    // ================= 音标归一化与校验（清洗与 LLM 输出共用） =================
-
-    /** IPA 白名单：超出视为脏数据（清洗时保持原样、LLM 输出直接丢弃） */
-    private static final String IPA_ALLOWED = "a-zA-Zɑæʌɔɛɪʊəɚɝɜɒʃʒθðŋɡɹːˈˌˑ.()\\- ";
-
-    /** 音标合法性：非空、长度合理、全部字符落在 IPA 白名单内 */
-    static boolean isValidIpa(String s) {
-        return s != null && !s.isBlank() && s.length() <= 64 && s.matches("[" + IPA_ALLOWED + "]+");
-    }
-
-    /**
-     * 音标归一化：多读音只留第一个（". "、";"、"/" 分隔），剥截断尾巴，
-     * ICIBA 记法转标准 IPA（西里尔 ә→ə、ASCII :→ː、'/ˊ→ˈ、音节界 .→ˌ、g→ɡ、є/ε→ɛ），
-     * 英式字段再把混入的美式 r 化（ɚ→ə、ɝ→ɜː）转回英式写法。
-     * 清洗结果不过白名单时原样返回，绝不损坏存量数据。
-     */
-    static String normalizePhonetic(String raw, boolean british) {
-        if (raw == null) return "";
-        String s = raw.trim().replace('\u00A0', ' ');
-        while (s.length() >= 2 && s.charAt(0) == '/' && s.charAt(s.length() - 1) == '/') {
-            s = s.substring(1, s.length() - 1).trim();
-        }
-        s = s.split("\\.\\s+|;|/|,\\s+|,,|,-|,'")[0].trim();
-        // ^ 为音节界标记（无 IPA 含义，剥离）；ICIBA 用 , 与 . 标次重音（可跟在长度符 : 后）、行首亦然——
-        // 先做符号转换再做首尾垃圾剥离，否则行首次重音符会被当垃圾前缀误删
-        s = s.replace("^", "");
-        s = s.replaceAll("(?<=\\p{L}|:),(?=\\p{L})", "ˌ")
-                .replaceAll("^,(?=\\p{L})", "ˌ")
-                .replaceAll("(?<=\\p{L})\\.(?=\\p{L})", "ˌ")
-                .replaceAll("^\\.(?=\\p{L})", "ˌ");
-        s = s.replaceAll("[-.,;\\s]+$", "").replaceAll("^[.,;\\s]+", "");
-        if (s.isEmpty()) {
-            return raw.trim();
-        }
-        s = s.replace("ә", "ə")
-                .replace("ˊ", "ˈ")
-                .replace("є", "ɛ")
-                .replace("ε", "ɛ")
-                .replace(':', 'ː')
-                .replace('\'', 'ˈ')
-                .replace('g', 'ɡ')
-                .replace('G', 'ɡ');
-        if (british) {
-            s = s.replace("ɚ", "ə").replace("ɝ", "ɜː");
-        }
-        s = s.replaceAll(" {2,}", " ")
-                .trim();
-        return isValidIpa(s) ? s : raw.trim();
-    }
-
     private List<String> cmuUrls() {
         return List.of(
                 "https://gh-proxy.com/https://raw.githubusercontent.com/cmusphinx/cmudict/master/cmudict.dict",
@@ -1248,7 +905,7 @@ public class DictLibraryService {
                         int paren = word.indexOf('(');
                         if (paren > 0) word = word.substring(0, paren);
                         if (map.containsKey(word)) continue;
-                        String ipa = arpabetToIpa(new ArrayList<>(List.of(parts).subList(1, parts.length)));
+                        String ipa = DictPhonetics.arpabetToIpa(new ArrayList<>(List.of(parts).subList(1, parts.length)));
                         if (!ipa.isEmpty()) map.put(word, ipa);
                     }
                 }
@@ -1278,7 +935,7 @@ public class DictLibraryService {
                 return; // 下次启动再试
             }
             int updated = 0;
-            try (Connection conn = DriverManager.getConnection(sqliteUrl(db))) {
+            try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(db))) {
                 try (Statement st = conn.createStatement()) {
                     st.execute("PRAGMA journal_mode=WAL");
                 }
@@ -1360,7 +1017,7 @@ public class DictLibraryService {
     /** 按词序分页清洗一列音标（读写分页错开，避免同连接扫表与更新互相干扰），返回改写条数 */
     private int cleanPhoneticColumn(Path db, String column, boolean british) throws Exception {
         int fixed = 0;
-        try (Connection conn = DriverManager.getConnection(sqliteUrl(db))) {
+        try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(db))) {
             try (Statement st = conn.createStatement()) {
                 st.execute("PRAGMA journal_mode=WAL");
             }
@@ -1378,7 +1035,7 @@ public class DictLibraryService {
                             scanned++;
                             last = rs.getString(1);
                             String orig = rs.getString(2);
-                            String norm = normalizePhonetic(orig, british);
+                            String norm = DictPhonetics.normalizePhonetic(orig, british);
                             if (!norm.equals(orig) && !norm.isBlank()) {
                                 buf.add(new Object[]{norm, last});
                             }
@@ -1417,7 +1074,7 @@ public class DictLibraryService {
                 return; // CMU 源不可达，下次启动再试
             }
             long updated = 0;
-            try (Connection conn = DriverManager.getConnection(sqliteUrl(db))) {
+            try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(db))) {
                 try (Statement st = conn.createStatement()) {
                     st.execute("PRAGMA journal_mode=WAL");
                 }
@@ -1499,19 +1156,19 @@ public class DictLibraryService {
             return;
         }
         com.fasterxml.jackson.databind.JsonNode n = new com.fasterxml.jackson.databind.ObjectMapper().readTree(json.substring(l, r + 1));
-        String uk = normalizePhonetic(n.path("uk").asText(""), true);
-        if (!isValidIpa(uk)) {
+        String uk = DictPhonetics.normalizePhonetic(n.path("uk").asText(""), true);
+        if (!DictPhonetics.isValidIpa(uk)) {
             uk = "";
         }
-        String us = normalizePhonetic(n.path("us").asText(""), false);
-        if (!isValidIpa(us)) {
+        String us = DictPhonetics.normalizePhonetic(n.path("us").asText(""), false);
+        if (!DictPhonetics.isValidIpa(us)) {
             us = "";
         }
         if (uk.isEmpty() && us.isEmpty()) {
             log.warn("音标补齐输出未通过校验，丢弃: {} -> {}", word, json.substring(l, Math.min(r + 1, l + 120)));
             return;
         }
-        try (Connection conn = DriverManager.getConnection(sqliteUrl(dbPath))) {
+        try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(dbPath))) {
             try (PreparedStatement ps = conn.prepareStatement(
                     "UPDATE entries SET phonetic = CASE WHEN phonetic IS NULL OR phonetic = '' THEN ? ELSE phonetic END, "
                             + "us_phonetic = CASE WHEN us_phonetic IS NULL OR us_phonetic = '' THEN ? ELSE us_phonetic END "
@@ -1611,7 +1268,7 @@ public class DictLibraryService {
         Files.deleteIfExists(tmp);
         long count = 0;
         try (BufferedReader reader = new BufferedReader(new java.io.InputStreamReader(in, StandardCharsets.UTF_8));
-             Connection conn = DriverManager.getConnection(sqliteUrl(tmp))) {
+             Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(tmp))) {
             try (Statement st = conn.createStatement()) {
                 st.execute("PRAGMA journal_mode=OFF");
                 st.execute("PRAGMA synchronous=OFF");
@@ -1629,7 +1286,7 @@ public class DictLibraryService {
             int iBnc = -1;
             int iFrq = -1;
             int iTag = -1;
-            String[] cols = parseCsvLine(header).toArray(new String[0]);
+            String[] cols = DictSqliteSupport.parseCsvLine(header).toArray(new String[0]);
             for (int i = 0; i < cols.length; i++) {
                 String c = cols[i].trim().toLowerCase(Locale.ROOT);
                 switch (c) {
@@ -1649,7 +1306,7 @@ public class DictLibraryService {
                 int inBatch = 0;
                 while ((line = reader.readLine()) != null) {
                     if (line.isBlank()) continue;
-                    List<String> f = parseCsvLine(line);
+                    List<String> f = DictSqliteSupport.parseCsvLine(line);
                     if (f.size() <= iWord) continue;
                     String word = f.get(iWord).trim();
                     String translation = iTrans < f.size() ? f.get(iTrans) : null;
@@ -1661,8 +1318,8 @@ public class DictLibraryService {
                     ps.setString(4, translation);
                     ps.setString(5, iExch < f.size() ? f.get(iExch) : null);
                     // 词频列（难度定级用）：bnc=BNC 语料排名 / frq=当代语料排名 / tags=考纲标签（空格分隔）
-                    Integer bnc = iBnc >= 0 && iBnc < f.size() ? tryParseInt(f.get(iBnc)) : null;
-                    Integer frq = iFrq >= 0 && iFrq < f.size() ? tryParseInt(f.get(iFrq)) : null;
+                    Integer bnc = iBnc >= 0 && iBnc < f.size() ? DictSqliteSupport.tryParseInt(f.get(iBnc)) : null;
+                    Integer frq = iFrq >= 0 && iFrq < f.size() ? DictSqliteSupport.tryParseInt(f.get(iFrq)) : null;
                     String tags = iTag >= 0 && iTag < f.size() ? f.get(iTag).trim() : null;
                     if (bnc == null) ps.setNull(6, java.sql.Types.INTEGER); else ps.setInt(6, bnc);
                     if (frq == null) ps.setNull(7, java.sql.Types.INTEGER); else ps.setInt(7, frq);
@@ -1683,40 +1340,9 @@ public class DictLibraryService {
         return count;
     }
 
-    /** 简易 CSV 行解析：处理双引号包裹与转义（""），覆盖 ECDICT 的引号用法 */
-    static List<String> parseCsvLine(String line) {
-        List<String> out = new ArrayList<>();
-        StringBuilder cur = new StringBuilder();
-        boolean inQuotes = false;
-        for (int i = 0; i < line.length(); i++) {
-            char c = line.charAt(i);
-            if (inQuotes) {
-                if (c == '"') {
-                    if (i + 1 < line.length() && line.charAt(i + 1) == '"') {
-                        cur.append('"');
-                        i++;
-                    } else {
-                        inQuotes = false;
-                    }
-                } else {
-                    cur.append(c);
-                }
-            } else if (c == '"') {
-                inQuotes = true;
-            } else if (c == ',') {
-                out.add(cur.toString());
-                cur.setLength(0);
-            } else {
-                cur.append(c);
-            }
-        }
-        out.add(cur.toString());
-        return out;
-    }
-
     public long countEntries(Path db) {
         if (!Files.exists(db)) return 0;
-        try (Connection conn = DriverManager.getConnection(sqliteUrl(db));
+        try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(db));
              Statement st = conn.createStatement();
              ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM entries")) {
             rs.next();

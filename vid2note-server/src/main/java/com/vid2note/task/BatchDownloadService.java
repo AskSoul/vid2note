@@ -30,9 +30,9 @@ import java.util.zip.ZipOutputStream;
  * 两种文件夹组织（layout 参数），分组路径均相对工作台当前浏览层级（rootGroup 参数=当前打开的分组 id，缺省/0=顶层视角）：
  * video（默认）=分组内任务位于「分组/子分组/任务标题/」路径下（父链自任务分组向上拼到当前层级为止，
  * 不含当前层级分组本身及其祖先），当前层级内不在分组里的任务直接位于 zip 根级，产物在任务文件夹内；
- * kind=按文件类型分顶层文件夹（文稿/文章/字幕/总结/随记/音频/视频/思维导图/字幕PDF），
+ * kind=按文件类型分顶层文件夹（文稿/文章/字幕/总结/随记/音频/视频/导图/字幕PDF），
  * 组内任务按「分组/子分组」（同样相对当前层级）归位、文件名=任务标题。
- * 产物命名：文稿.txt / 字幕.srt / 总结.md / 随记.md / 音频.* / 视频.mp4 / 思维导图.png / 字幕PDF.pdf；
+ * 产物命名：文稿.txt / 字幕.srt / 总结.md / 随记.md / 音频.* / 视频.mp4 / 导图.png / 字幕PDF.pdf；
  * 格式可选（下载设置，缺省=上述原生格式）：视频容器 mp4/mkv/ts（仅链接任务合流）、音频 mp3（转写音轨转码）、
  * 文稿/文章/字幕/总结 docx（前端生成暂存，后端零渲染依赖）。
  * - 字幕/音频/视频产物直接从磁盘登记路径（或合流管道）写入；视频清晰度 videoQ、容器 videoFmt、音频 audioFmt、
@@ -416,7 +416,7 @@ public class BatchDownloadService {
 
     /** 产物类型 → zip 内固定名称（byVideo=任务文件夹内文件名主干；byKind=顶层类型文件夹名）。
      *  与视频笔记页下载菜单的类型一一对应：文稿 TXT、文章 TXT、字幕 SRT、总结、随记、
-     *  音频、视频 MP4、思维导图（PNG/SVG 按设置）、字幕 PDF。文稿/总结/文章/导图/字幕 PDF
+     *  音频、视频 MP4、导图（PNG/SVG 按设置）、字幕 PDF。文稿/总结/文章/导图/字幕 PDF
      *  均为前端按「下载设置」生成后暂存（后端无排版渲染引擎），打包时按 taskId 取用 */
     private static final java.util.Map<String, String> KIND_LABELS = java.util.Map.of(
             "txt", "文稿",
@@ -426,8 +426,8 @@ public class BatchDownloadService {
             "quick", "随记",
             "audio", "音频",
             "video", "视频",
-            "map", "思维导图",
-            "mapSvg", "思维导图-SVG",
+            "map", "导图",
+            "mapSvg", "导图-SVG",
             "pdf", "字幕PDF");
     /** byKind 模式顶层文件夹固定顺序 */
     private static final List<String> KIND_ORDER = List.of(
@@ -601,7 +601,7 @@ public class BatchDownloadService {
         String videoUrl;
         try {
             videoUrl = muxService.resolveVideoUrl(user.id(), t, videoQ);
-        } catch (Exception e) {
+        } catch (Exception e) { /* 失败已通过 KindResult 返回错误提示 */
             return new KindResult(false, "视频下载失败：" + e.getMessage());
         }
         String ext = fmts.videoFmt();
@@ -613,7 +613,7 @@ public class BatchDownloadService {
                 return new KindResult(true, "视频合流异常，" + KIND_LABELS.get("video") + "." + ext + " 可能不完整");
             }
             return new KindResult(true, null);
-        } catch (Exception e) {
+        } catch (Exception e) { /* 失败已通过 KindResult 返回错误提示 */
             try {
                 zip.closeEntry();
             } catch (IOException ignored) {

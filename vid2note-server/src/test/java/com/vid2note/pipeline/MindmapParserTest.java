@@ -141,10 +141,121 @@ class MindmapParserTest {
     }
 
     @Test
+    void preservesHeadingHierarchyH2ToH4WithChildren() {
+        String md = """
+                ## 主题一
+                ### 小节A
+                #### 细目1
+                - 要点1
+                细目说明段落
+                #### 细目2
+                - 要点2
+                ### 小节B
+                - 要点B
+                ## 主题二
+                """;
+        MindmapParser.Node root = MindmapParser.parse(md, "t");
+        assertEquals(2, root.getChildren().size());
+        MindmapParser.Node theme1 = root.getChildren().get(0);
+        MindmapParser.Node theme2 = root.getChildren().get(1);
+        assertEquals("主题一", theme1.getContent());
+        assertEquals("主题二", theme2.getContent());
+        assertEquals(2, theme1.getChildren().size());
+
+        MindmapParser.Node secA = theme1.getChildren().get(0);
+        assertEquals("小节A", secA.getContent());
+        assertEquals(2, secA.getChildren().size());
+        MindmapParser.Node detail1 = secA.getChildren().get(0);
+        assertEquals("细目1", detail1.getContent());
+        assertEquals(2, detail1.getChildren().size());
+        assertEquals("要点1", detail1.getChildren().get(0).getContent());
+        assertEquals("细目说明段落", detail1.getChildren().get(1).getContent());
+        MindmapParser.Node detail2 = secA.getChildren().get(1);
+        assertEquals("细目2", detail2.getContent());
+        assertEquals(1, detail2.getChildren().size());
+        assertEquals("要点2", detail2.getChildren().get(0).getContent());
+
+        MindmapParser.Node secB = theme1.getChildren().get(1);
+        assertEquals("小节B", secB.getContent());
+        assertEquals(1, secB.getChildren().size());
+        assertEquals("要点B", secB.getChildren().get(0).getContent());
+    }
+
+    @Test
+    void supportsDeeperHeadingLevelsFiveAndSix() {
+        String md = """
+                ## 一级主题
+                ### 二级主题
+                #### 三级主题
+                ##### 四级主题
+                ###### 五级主题
+                - 最深层要点
+                """;
+        MindmapParser.Node root = MindmapParser.parse(md, "t");
+        MindmapParser.Node n = root.getChildren().get(0);
+        assertEquals("一级主题", n.getContent());
+        n = n.getChildren().get(0);
+        assertEquals("二级主题", n.getContent());
+        n = n.getChildren().get(0);
+        assertEquals("三级主题", n.getContent());
+        n = n.getChildren().get(0);
+        assertEquals("四级主题", n.getContent());
+        n = n.getChildren().get(0);
+        assertEquals("五级主题", n.getContent());
+        assertEquals(1, n.getChildren().size());
+        assertEquals("最深层要点", n.getChildren().get(0).getContent());
+    }
+
+    @Test
+    void skippedHeadingLevelAttachesToNearestExistingAncestor() {
+        String md = """
+                ## 主题
+                #### 跳级细目
+                ##### 更深细目
+                ### 回到二级
+                - 要点
+                """;
+        MindmapParser.Node root = MindmapParser.parse(md, "t");
+        MindmapParser.Node theme = root.getChildren().get(0);
+        assertEquals("主题", theme.getContent());
+        assertEquals(2, theme.getChildren().size());
+        MindmapParser.Node skipped = theme.getChildren().get(0);
+        assertEquals("跳级细目", skipped.getContent());
+        MindmapParser.Node deeper = skipped.getChildren().get(0);
+        assertEquals("更深细目", deeper.getContent());
+        MindmapParser.Node back = theme.getChildren().get(1);
+        assertEquals("回到二级", back.getContent());
+        assertEquals(1, back.getChildren().size());
+        assertEquals("要点", back.getChildren().get(0).getContent());
+    }
+
+    @Test
     void timeLabelFormatsByVideoLength() {
         // <1 小时：mm:ss；≥1 小时：h:mm:ss
         assertEquals("2:05", SummarizeStep.timeLabel(125.7, false));
         assertEquals("1:02:03", SummarizeStep.timeLabel(3723.0, true));
         assertEquals("0:00", SummarizeStep.timeLabel(0, false));
+    }
+
+    @Test
+    void capturesFirstTimestampSecondsAndStripsFromContent() {
+        String md = """
+                ## 主题
+                - 第一点【12:34】补充 [13:20]
+                - 长视频要点【1:02:03】
+                - 区间要点【1:20-2:30】
+                - 没有时间标记
+                """;
+        MindmapParser.Node root = MindmapParser.parse(md, "t");
+        MindmapParser.Node theme = root.getChildren().get(0);
+        MindmapParser.Node item1 = theme.getChildren().get(0);
+        assertEquals(754, item1.getT());
+        assertEquals("第一点补充", item1.getContent());
+        assertEquals(3723, theme.getChildren().get(1).getT());
+        assertEquals(80, theme.getChildren().get(2).getT());
+        assertEquals("区间要点", theme.getChildren().get(2).getContent());
+        assertEquals(null, theme.getChildren().get(3).getT());
+        assertEquals(null, MindmapParser.firstTsSeconds("无标记文本"));
+        assertEquals(754, MindmapParser.firstTsSeconds("前缀【12:34-13:20】后缀"));
     }
 }

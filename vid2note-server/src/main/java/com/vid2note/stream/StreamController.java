@@ -124,6 +124,7 @@ public class StreamController {
             case "twitter" -> conn.setRequestProperty("Referer", "https://x.com/");
             case "instagram" -> conn.setRequestProperty("Referer", "https://www.instagram.com/");
             case "facebook" -> conn.setRequestProperty("Referer", "https://www.facebook.com/");
+            case "wechat_finder" -> conn.setRequestProperty("Referer", "https://channels.weixin.qq.com/");
             case "generic" -> { /* 不发 Referer */ }
             default -> conn.setRequestProperty("Referer", "https://www.bilibili.com/"); // B站/小红书
         }

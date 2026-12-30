@@ -207,7 +207,7 @@ public class TranscribeStep implements PipelineStep {
             }
             return om.readValue(p.toFile(), new com.fasterxml.jackson.core.type.TypeReference<List<Cue>>() {
             });
-        } catch (Exception e) {
+        } catch (Exception e) { log.debug("读取已有转写结果失败，重新转写: {}", e.getClass().getSimpleName());
             return null;
         }
     }

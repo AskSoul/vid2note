@@ -154,19 +154,6 @@ CREATE TABLE IF NOT EXISTS `platform_cookie_meta` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uk_pcm_user_platform` (`user_id`,`platform`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='平台Cookie卡片元数据';
-CREATE TABLE IF NOT EXISTS `redeem_code` (
-  `id` bigint NOT NULL AUTO_INCREMENT,
-  `code` varchar(32) NOT NULL COMMENT 'å…‘æ¢ç ',
-  `days` int NOT NULL COMMENT 'å…‘æ¢å¤©æ•°',
-  `status` tinyint NOT NULL DEFAULT '0' COMMENT '0æœªç”¨ 1å·²ç”¨ 2ä½œåºŸ',
-  `used_by` bigint DEFAULT NULL COMMENT 'ä½¿ç”¨ç”¨æˆ· user.id',
-  `used_at` datetime DEFAULT NULL,
-  `created_by` bigint DEFAULT NULL COMMENT 'ç”Ÿæˆäºº user.id',
-  `note` varchar(128) DEFAULT NULL COMMENT 'æ‰¹æ¬¡å¤‡æ³¨',
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_redeem_code` (`code`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='å…‘æ¢ç ';
 CREATE TABLE IF NOT EXISTS `subscription_video` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `subscription_id` bigint NOT NULL,
@@ -178,6 +165,7 @@ CREATE TABLE IF NOT EXISTS `subscription_video` (
   `published_at` datetime DEFAULT NULL,
   `state` varchar(16) NOT NULL DEFAULT 'new' COMMENT 'new/queued/skipped',
   `task_id` bigint DEFAULT NULL COMMENT '点生成后创建的任务id',
+  `viewed_at` datetime DEFAULT NULL COMMENT '已查看时间（仅 state=new 有效；NULL=未读）',
   `title_verified` tinyint NOT NULL DEFAULT '0' COMMENT '标题是否已按视频页原始标题校正（#86；仅 YouTube 用）',
   `title_tried_at` datetime DEFAULT NULL COMMENT '最近一次校正标题的尝试时间（#86；NULL=从未尝试）',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -186,6 +174,52 @@ CREATE TABLE IF NOT EXISTS `subscription_video` (
   UNIQUE KEY `uk_sub_video` (`subscription_id`,`video_id`),
   KEY `idx_sv_state` (`state`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='订阅收件箱（#47）';
+
+CREATE TABLE IF NOT EXISTS `collection_subscription` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL COMMENT '合集订阅归属用户',
+  `platform` varchar(20) NOT NULL COMMENT 'bilibili / youtube',
+  `collection_type` varchar(20) NOT NULL COMMENT 'bilibili: season/series；youtube: playlist',
+  `collection_id` varchar(255) NOT NULL COMMENT '平台合集/列表 ID',
+  `collection_name` varchar(255) DEFAULT NULL,
+  `owner_uid` varchar(255) DEFAULT NULL COMMENT '作者/频道 ID',
+  `owner_name` varchar(255) DEFAULT NULL,
+  `cover` varchar(1024) DEFAULT NULL,
+  `source_url` varchar(1024) DEFAULT NULL,
+  `enabled` tinyint NOT NULL DEFAULT '1',
+  `last_checked_at` datetime DEFAULT NULL,
+  `last_result` varchar(512) DEFAULT NULL,
+  `backoff_until` datetime DEFAULT NULL,
+  `baseline_done` tinyint NOT NULL DEFAULT '0',
+  `last_pruned_at` datetime DEFAULT NULL,
+  `last_pruned_id` bigint DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_colsub_user_target` (`user_id`,`platform`,`collection_type`,`collection_id`),
+  KEY `idx_colsub_user` (`user_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='合集订阅（2026-12-26）';
+CREATE TABLE IF NOT EXISTS `collection_video` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `collection_subscription_id` bigint NOT NULL,
+  `video_id` varchar(128) NOT NULL,
+  `video_url` varchar(1024) DEFAULT NULL,
+  `title` varchar(512) DEFAULT NULL,
+  `duration` decimal(10,2) DEFAULT NULL,
+  `cover` varchar(1024) DEFAULT NULL,
+  `published_at` datetime DEFAULT NULL,
+  `entry_index` int DEFAULT NULL COMMENT '合集/播放列表内顺序（0-based）',
+  `state` varchar(16) NOT NULL DEFAULT 'new' COMMENT 'new/queued/skipped/backlog/baseline',
+  `task_id` bigint DEFAULT NULL,
+  `viewed_at` datetime DEFAULT NULL COMMENT '已查看时间（仅 state=new 有效；NULL=未读）',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_colvideo_sub_video` (`collection_subscription_id`,`video_id`),
+  KEY `idx_colvideo_state` (`state`),
+  KEY `idx_colvideo_sub_state` (`collection_subscription_id`,`state`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='合集订阅条目（2026-12-26）';
+
 CREATE TABLE IF NOT EXISTS `summary_template` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `user_id` bigint NOT NULL,
@@ -240,12 +274,10 @@ CREATE TABLE IF NOT EXISTS `user` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `email` varchar(128) DEFAULT NULL COMMENT 'é‚®ç®±ï¼ˆå¯é€‰ç»‘å®šï¼Œä»…ç”¨äºŽè‡ªåŠ©æ‰¾å›žå¯†ç ï¼‰',
   `account_id` varchar(32) DEFAULT NULL COMMENT 'è´¦å· IDï¼ˆç™»å½•åï¼ŒåŽå°æ‰¹é‡ç”Ÿæˆï¼›å­˜é‡=u{id}ï¼‰',
-  `password_hash` varchar(128) NOT NULL COMMENT 'Argon2id å“ˆå¸Œ',
   `nickname` varchar(64) DEFAULT NULL,
   `status` tinyint NOT NULL DEFAULT '1' COMMENT '1æ­£å¸¸ 0ç¦ç”¨',
   `role` varchar(20) NOT NULL DEFAULT 'USER' COMMENT 'USER/ADMIN=å‘˜å·¥ï¼ˆå…¨åŠŸèƒ½ï¼‰ BUYER=ä¹°å®¶ TOOL=é¢„ç•™',
   `expires_at` datetime DEFAULT NULL COMMENT 'ä¼šå‘˜åˆ°æœŸæ—¶é—´ï¼ˆNULL=ä¸é™æ—¶ï¼Œå‘˜å·¥è´¦å·å³ NULLï¼‰',
-  `tier` varchar(20) DEFAULT NULL COMMENT 'æ¡£ä½é¢„ç•™ï¼ˆæœŸæ•°é˜¶æ¢¯ï¼Œæœ¬æœŸä¸å®žçŽ°ï¼‰',
   `must_change_password` tinyint NOT NULL DEFAULT '0' COMMENT '1=ä¸‹æ¬¡ç™»å½•é¡»å¼ºåˆ¶æ”¹å¯†ï¼ˆåŽå°åˆ›å»ºè´¦å·/é‡ç½®å¯†ç åŽç½®ä½ï¼‰',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
@@ -253,16 +285,6 @@ CREATE TABLE IF NOT EXISTS `user` (
   UNIQUE KEY `uk_email` (`email`),
   UNIQUE KEY `uk_account_id` (`account_id`)
 ) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='ç”¨æˆ·';
-CREATE TABLE IF NOT EXISTS `user_bind` (
-  `id` bigint NOT NULL AUTO_INCREMENT,
-  `user_id` bigint NOT NULL,
-  `provider` varchar(20) NOT NULL COMMENT 'qq/wechat/google',
-  `openid` varchar(128) NOT NULL,
-  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_provider_openid` (`provider`,`openid`),
-  KEY `idx_user` (`user_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='ç¬¬ä¸‰æ–¹è´¦å·ç»‘å®š';
 CREATE TABLE IF NOT EXISTS `user_provider` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `user_id` bigint NOT NULL,
@@ -281,6 +303,32 @@ CREATE TABLE IF NOT EXISTS `user_provider` (
   PRIMARY KEY (`id`),
   KEY `idx_prov_user` (`user_id`,`kind`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='大模型/语音识别供应商';
+CREATE TABLE IF NOT EXISTS `user_provider_model` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL,
+  `provider_id` bigint NOT NULL COMMENT '所属供应商 user_provider.id',
+  `kind` varchar(8) NOT NULL COMMENT 'llm=大模型 asr=语音识别',
+  `model` varchar(128) DEFAULT NULL COMMENT '模型名',
+  `sort_order` int NOT NULL DEFAULT '0' COMMENT '同供应商内模型顺序',
+  `health_ok` tinyint DEFAULT NULL COMMENT '最近检测结果：1=可用 0=不可用 NULL=未检测',
+  `health_msg` varchar(512) DEFAULT NULL COMMENT '最近检测结果说明',
+  `health_checked_at` datetime DEFAULT NULL COMMENT '最近检测时间',
+  `health_retry_at` datetime DEFAULT NULL COMMENT '配额耗尽冷却截止时间',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `idx_pm_provider` (`provider_id`),
+  KEY `idx_pm_user_kind` (`user_id`,`kind`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='供应商模型（一个供应商可添加多个模型）';
+CREATE TABLE IF NOT EXISTS `user_provider_role` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL,
+  `role` varchar(16) NOT NULL COMMENT 'llm=大模型 chat=AI助手(null=跟随大模型) asr=语音识别',
+  `model_id` bigint DEFAULT NULL COMMENT '用途使用的模型 user_provider_model.id',
+  `updated_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_role` (`user_id`,`role`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='供应商用途分配';
 CREATE TABLE IF NOT EXISTS `user_setting` (
   `user_id` bigint NOT NULL,
   `llm_provider` varchar(32) DEFAULT NULL COMMENT 'deepseek/qwen/zhipu/kimi/siliconflow/openai/ollama/custom',
@@ -303,6 +351,10 @@ CREATE TABLE IF NOT EXISTS `user_setting` (
   `regen_old_hint_off` tinyint NOT NULL DEFAULT '0' COMMENT '1=æ’­æ”¾å™¨ä¸æ˜¾ç¤ºã€Œé‡æ–°ç”ŸæˆæœŸé—´æ—§å†…å®¹ã€æç¤ºæ¡ï¼ˆæ—§å†…å®¹ä»å›žæ˜¾ï¼‰',
   `bilingual_sub_auto` tinyint NOT NULL DEFAULT '0' COMMENT '1=任务完成后自动预生成另一语言的字幕译文（双语字幕秒开）',
   `summary_ts_mode` varchar(16) DEFAULT NULL COMMENT '总结定位时间戳格式：NULL/point=单点 [12:34]，range=时间段 [12:34-13:20]',
+  `summary_mode` varchar(16) DEFAULT NULL COMMENT '总结方式：NULL/full=全文单次（默认），chunked=分段摘要',
+  `learn_second_lang` varchar(16) DEFAULT NULL COMMENT '第二语言：zh/en/ja/ko（NULL=en；仅用于总结/导图翻译）',
+  `summary_video_language_default` tinyint DEFAULT NULL COMMENT '总结/导图默认语言：NULL/0=第一语言（默认），1=视频语言',
+  `translation_auto_sync` tinyint DEFAULT NULL COMMENT '原文与译文同时修改自动按最后修改侧同步：NULL/0=关（默认），1=开',
   `regen_clear_learn` tinyint DEFAULT NULL COMMENT '重新生成文稿时清空该视频的句子收藏与笔记：NULL/1=清空（默认），0=保留',
   `regen_clear_prompt` tinyint DEFAULT NULL COMMENT '清空收藏/笔记前弹确认提示：NULL/1=提示（默认），0=不提示',
   `local_media_roots` varchar(2000) DEFAULT NULL COMMENT '本地媒体库根目录（换行分隔 Windows 路径，NULL=D:\\Videos）',
@@ -312,8 +364,9 @@ CREATE TABLE IF NOT EXISTS `user_setting` (
   `punct_prefer_asr` tinyint NOT NULL DEFAULT '0' COMMENT '文稿标点优先：1=平台字幕无标点时改走语音识别（默认0）',
   `summary_default_tpl` mediumtext COMMENT '默认模板结构文案覆盖（NULL=内置文案）',
   `summary_flexible_tpl` mediumtext COMMENT '灵活总结结构文案覆盖（NULL=内置文案）',
-  `summary_content_tpl` mediumtext COMMENT '内容总结模板结构文案覆盖（NULL=内置文案）',
   `ai_persona` text COMMENT 'AI 助手人设（≤2000 字；NULL=默认口径，只作用于 AI 助手对话）',
+  `ai_name` varchar(32) DEFAULT NULL COMMENT 'AI 助手名称（2026-12-18；NULL=默认 Vino）',
+  `ai_suggestions` text COMMENT '空会话推荐问题 JSON 数组（2026-12-18；NULL=默认单条）',
   `follow_backfill` int DEFAULT NULL COMMENT '关注回填条数（#47，NULL/0=默认 10；用户可在设置→常规调整）',
   `dict_provider` varchar(16) DEFAULT NULL COMMENT 'æŸ¥è¯æ¥æºï¼šNULL/llm=å¤§æ¨¡åž‹ youdao=æœ‰é“æ™ºäº‘ baidu=ç™¾åº¦ç¿»è¯‘',
   `dict_youdao_key` varchar(64) DEFAULT NULL COMMENT 'æœ‰é“æ™ºäº‘åº”ç”¨ IDï¼ˆappKeyï¼‰',
@@ -329,7 +382,6 @@ CREATE TABLE IF NOT EXISTS `user_setting` (
   `learn_chunk_hints` tinyint DEFAULT NULL COMMENT '词块级高亮：NULL/1=显示短语 chunk 分色（默认开），0=隐藏',
   `learn_sent_ipa` tinyint DEFAULT NULL COMMENT '整句 IPA：1=句卡下方显示音标行，NULL/0=不显示（默认关）',
   `learn_vocab_auto_pron` tinyint DEFAULT NULL COMMENT '词汇表展开自动发音：1=展开词条时读一次（口音跟随 learn_pron_voice，off 按美音兜底），NULL/0=不自动读（默认关）',
-  `quote_config` text COMMENT 'æ‰¹é‡æŠ¥ä»·é…ç½® JSONï¼ˆ2026-11-09ï¼‰ï¼šenabled/mode/minutePrice/tiers/overHourPrice/discountsï¼ŒNULL=æœªé…ç½®ï¼ˆé»˜è®¤å…³é—­ï¼‰',
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`user_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='ç”¨æˆ·è®¾ç½®';
@@ -365,6 +417,9 @@ CREATE TABLE IF NOT EXISTS `video_task` (
   `board_order` int DEFAULT NULL COMMENT 'å·¥ä½œå°å¡ç‰‡é¡ºåºï¼ˆæœªåˆ†ç»„=ä¸»é¡µæ··æŽ’åºï¼Œåˆ†ç»„=ç»„å†…åºï¼‰',
   `notes_board_order` int DEFAULT NULL COMMENT '笔记页层内顺序（独立于工作台 board_order；null=按创建时间排最前）',
   `template_id` bigint DEFAULT NULL COMMENT 'æ€»ç»“æ¨¡æ¿ï¼šnull=é»˜è®¤äº”æ®µæ¨¡æ¿ï¼Œ-1=å†…ç½®çµæ´»æ€»ç»“ï¼Œ>0=è‡ªå®šä¹‰æ¨¡æ¿',
+  `skip_summary` tinyint NOT NULL DEFAULT '0' COMMENT '1=跳过 AI 总结与导图（单任务级 skip_summary，2026-12-20 #93）',
+  `task_origin` varchar(16) NOT NULL DEFAULT 'manual' COMMENT '任务来源：manual=工作台普通任务 channel=频道订阅 collection=合集订阅',
+  `regen_flags` text NULL COMMENT '重新生成选项 JSON：targets/forceSummary/forceAsr/forceChunks（DONE 清空，失败/中断保留）',
   `content_scope` varchar(16) NOT NULL DEFAULT 'user' COMMENT 'å†…å®¹å½’å±žï¼šuser=ä¸ªäººä»»åŠ¡ platform=å¹³å°ç´ æåº“å†…å®¹',
   `issue_no` varchar(32) DEFAULT NULL COMMENT 'ç´ æåº“æœŸå·',
   `content_category` varchar(64) DEFAULT NULL COMMENT 'ç´ æåº“ä¸»é¢˜åˆ†ç±»',
@@ -404,3 +459,41 @@ CREATE TABLE IF NOT EXISTS `watch_history` (
   UNIQUE KEY `uk_watch` (`user_id`,`task_id`),
   KEY `idx_watch_user` (`user_id`,`watched_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='è§‚çœ‹åŽ†å²';
+CREATE TABLE IF NOT EXISTS `llm_usage` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `provider_id` bigint DEFAULT NULL COMMENT '供应商 id（匹配到 user_provider 时记录）',
+  `provider_name` varchar(128) DEFAULT NULL COMMENT '供应商显示名（按 base_url 匹配时的名称，否则域名）',
+  `base_url` varchar(512) DEFAULT NULL COMMENT '调用时使用的 Base URL',
+  `model` varchar(128) DEFAULT NULL COMMENT '模型名',
+  `prompt_tokens` bigint NOT NULL DEFAULT '0' COMMENT '输入 Token（服务商返回；未报为 0）',
+  `completion_tokens` bigint NOT NULL DEFAULT '0' COMMENT '输出 Token',
+  `cache_hit_tokens` bigint NOT NULL DEFAULT '0' COMMENT '输入缓存命中 Token（DeepSeek/OpenAI 口径兼容）',
+  `total_tokens` bigint NOT NULL DEFAULT '0' COMMENT '总 Token',
+  `reported` tinyint NOT NULL DEFAULT '1' COMMENT '1=服务商返回了 usage 0=未报用量（仅计入调用次数，不计入 Token 总量）',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_llm_usage_time` (`created_at`),
+  KEY `idx_llm_usage_provider` (`provider_name`,`model`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='LLM Token 用量记录（2026-12-18）';
+
+CREATE TABLE IF NOT EXISTS `ai_chat_usage` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `user_id` bigint NOT NULL,
+  `page_key` varchar(128) NOT NULL COMMENT '页面会话键（与 ai_conversation.page_key 同口径）',
+  `provider_name` varchar(128) DEFAULT NULL COMMENT '服务商显示名',
+  `model` varchar(128) DEFAULT NULL COMMENT '模型名',
+  `prompt_tokens` bigint NOT NULL DEFAULT '0' COMMENT '本回合输入 Token 之和（服务商返回）',
+  `completion_tokens` bigint NOT NULL DEFAULT '0' COMMENT '本回合输出 Token 之和',
+  `cache_hit_tokens` bigint NOT NULL DEFAULT '0' COMMENT '本回合缓存命中 Token 之和',
+  `total_tokens` bigint NOT NULL DEFAULT '0' COMMENT '本回合总 Token 之和',
+  `calls` int NOT NULL DEFAULT '0' COMMENT '本回合主模型请求次数（工具调用多轮）',
+  `unreported_calls` int NOT NULL DEFAULT '0' COMMENT '未返回 usage 的请求次数',
+  `last_prompt_tokens` bigint NOT NULL DEFAULT '0' COMMENT '最近一次主模型请求输入 Token',
+  `last_completion_tokens` bigint NOT NULL DEFAULT '0' COMMENT '最近一次主模型请求输出 Token',
+  `last_cache_hit_tokens` bigint NOT NULL DEFAULT '0' COMMENT '最近一次主模型请求缓存命中 Token',
+  `last_total_tokens` bigint NOT NULL DEFAULT '0' COMMENT '最近一次主模型请求总 Token',
+  `last_reported` tinyint NOT NULL DEFAULT '0' COMMENT '最近一次请求是否返回 usage',
+  `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (`id`),
+  KEY `idx_ai_chat_usage_page` (`user_id`,`page_key`,`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='AI 助手对话回合真实 Token 用量（2026-12-18）';

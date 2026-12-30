@@ -58,21 +58,32 @@ public class UserSetting {
     private String summaryDefaultTpl;
     @TableField(updateStrategy = FieldStrategy.IGNORED)
     private String summaryFlexibleTpl;
-    // 内置「内容总结」结构文案覆盖（2026-12-08，原「标准阅读」升级而来）：NULL=用内置文案
-    // 备注：DB 里 summary_reading_tpl / summary_glance_tpl 两列保留未删（全部为 NULL，无数据风险），
-    // 实体已不再映射——以后要恢复旧模板可直接复用，不必再迁移。
-    @TableField(updateStrategy = FieldStrategy.IGNORED)
-    private String summaryContentTpl;
     /** AI 助手人设（#65 L3 2026-12-04）：≤2000 字，NULL=默认口径，只作用于 AI 助手对话 */
     private String aiPersona;
+    /** AI 助手名称（2026-12-18）：NULL=默认 Vino；≤20 字 */
+    private String aiName;
+    /** 空会话推荐问题（2026-12-18）：JSON 字符串数组；NULL=默认单条，'[]'=用户清空 */
+    private String aiSuggestions;
     /** 关注回填条数（#47 2026-12-05 用户口径：默认 10，可在设置→常规调整） */
     private Integer followBackfill;
     // 总结定位时间戳格式（2026-10-16）：NULL/point=单点 [12:34]，range=时间段 [12:34-13:20]（生成总结时按此格式写入）
     @TableField(updateStrategy = FieldStrategy.IGNORED)
     private String summaryTsMode;
-    // 学习模式设置（2026-10-12）：母语 / 单句复读遍数 / 后台暂停 / 查词自动发音
+    // 总结方式（2026-12-28）：NULL/full=全文单次（默认），chunked=分段摘要（只影响之后生成/重构的总结）
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
+    private String summaryMode;
+    // 学习模式设置（2026-10-12）：第一语言 / 单句复读遍数 / 后台暂停 / 查词自动发音
     @TableField(updateStrategy = FieldStrategy.IGNORED)
     private String learnNativeLang;
+    // 第二语言（2026-12-28 #105；#113 总结/导图翻译可选目标之一），NULL=en
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
+    private String learnSecondLang;
+    // 总结/导图默认语言（2026-12-28 #105）：NULL/0=第一语言（默认），1=视频语言
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
+    private Integer summaryVideoLanguageDefault;
+    // 翻译同步（2026-12-29 #105）：NULL/0=关（默认，原文译文都改时弹窗让用户选），1=开（自动按最后修改侧同步）
+    @TableField(updateStrategy = FieldStrategy.IGNORED)
+    private Integer translationAutoSync;
     @TableField(updateStrategy = FieldStrategy.IGNORED)
     private Integer learnRepeatCount;
     @TableField(updateStrategy = FieldStrategy.IGNORED)
@@ -155,14 +166,18 @@ public class UserSetting {
     public void setSummaryDefaultTpl(String v) { this.summaryDefaultTpl = v; }
     public String getSummaryFlexibleTpl() { return summaryFlexibleTpl; }
     public void setSummaryFlexibleTpl(String v) { this.summaryFlexibleTpl = v; }
-    public String getSummaryContentTpl() { return summaryContentTpl; }
-    public void setSummaryContentTpl(String v) { this.summaryContentTpl = v; }
     public String getAiPersona() { return aiPersona; }
     public void setAiPersona(String v) { this.aiPersona = v; }
+    public String getAiName() { return aiName; }
+    public void setAiName(String v) { this.aiName = v; }
+    public String getAiSuggestions() { return aiSuggestions; }
+    public void setAiSuggestions(String v) { this.aiSuggestions = v; }
     public Integer getFollowBackfill() { return followBackfill; }
     public void setFollowBackfill(Integer v) { this.followBackfill = v; }
     public String getSummaryTsMode() { return summaryTsMode; }
     public void setSummaryTsMode(String v) { this.summaryTsMode = v; }
+    public String getSummaryMode() { return summaryMode; }
+    public void setSummaryMode(String v) { this.summaryMode = v; }
     // 重新生成文稿时清空该视频的句子收藏与笔记（2026-10-25）：NULL/1=清空（默认），0=保留
     private Integer regenClearLearn;
     // 清空确认提示（2026-10-25）：NULL/1=有收藏/笔记时提示（默认），0=不提示直接清空
@@ -170,19 +185,20 @@ public class UserSetting {
     // 本地媒体库根目录（2026-10-25）：换行分隔的 Windows 路径（NULL=D:\Videos），须位于容器只读挂载的盘内
     @TableField(updateStrategy = FieldStrategy.IGNORED)
     private String localMediaRoots;
-    // 批量报价配置（2026-11-09）：JSON（enabled/mode/minutePrice/tiers/overHourPrice/discounts），NULL=未配置（默认关闭）
-    @TableField(updateStrategy = FieldStrategy.IGNORED)
-    private String quoteConfig;
     public Integer getRegenClearLearn() { return regenClearLearn; }
     public void setRegenClearLearn(Integer v) { this.regenClearLearn = v; }
     public Integer getRegenClearPrompt() { return regenClearPrompt; }
     public void setRegenClearPrompt(Integer v) { this.regenClearPrompt = v; }
     public String getLocalMediaRoots() { return localMediaRoots; }
     public void setLocalMediaRoots(String v) { this.localMediaRoots = v; }
-    public String getQuoteConfig() { return quoteConfig; }
-    public void setQuoteConfig(String v) { this.quoteConfig = v; }
     public String getLearnNativeLang() { return learnNativeLang; }
     public void setLearnNativeLang(String v) { this.learnNativeLang = v; }
+    public String getLearnSecondLang() { return learnSecondLang; }
+    public void setLearnSecondLang(String v) { this.learnSecondLang = v; }
+    public Integer getSummaryVideoLanguageDefault() { return summaryVideoLanguageDefault; }
+    public void setSummaryVideoLanguageDefault(Integer v) { this.summaryVideoLanguageDefault = v; }
+    public Integer getTranslationAutoSync() { return translationAutoSync; }
+    public void setTranslationAutoSync(Integer v) { this.translationAutoSync = v; }
     public Integer getLearnRepeatCount() { return learnRepeatCount; }
     public void setLearnRepeatCount(Integer v) { this.learnRepeatCount = v; }
     public Double getLearnRepeatPauseSec() { return learnRepeatPauseSec; }

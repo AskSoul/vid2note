@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'; import { t as tr } from '@/i18n'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import { ArrowLeft, CloseBold, Delete, Link, Refresh, Select, Star, VideoPlay } from '@element-plus/icons-vue'
 import {
   addFollowSub,
@@ -24,17 +24,26 @@ import {
   skipAllFollowNew,
   type FollowSub,
   type FollowVideo,
+  type UnsubscribeGroupMode,
+  type UnsubscribeTaskAction,
 } from '@/api/follow'
 import { getSettings as loadSettings } from '@/api/settings'
+import { httpsSafeUrl } from '@/utils/mediaUrl'
 import { backLabelOf, readBack } from '@/utils/nav'
-import { workbenchTemplateId } from '@/utils/template'
+import { analyzeLink, creatorHomeUrl, creatorInitial, extractSubscribeUrl, fmtDur, fmtTime, parseCreatorInput, PLATFORM_LABEL } from '@/utils/follow'
 import { uiPrefs } from '@/stores/uiPrefs'
 import { usePendingTitleRefresh } from '@/composables/usePendingTitleRefresh'
 import { useSummaryToggle } from '@/composables/useSummaryToggle'
+import { useFollowTemplatePick } from '@/composables/useFollowTemplatePick'
+import { useFollowBubbles } from '@/composables/useFollowBubbles'
+import { isUnreadNew } from '@/utils/followViewed'
 import ContextMenu from '@/components/ContextMenu.vue'
-import type { ContextMenuItem } from '@/components/contextMenuTypes'
 import FollowTemplatePickDialog from '@/components/FollowTemplatePickDialog.vue'
-
+import FollowCollectionsPane from '@/components/follow/FollowCollectionsPane.vue'
+import UnsubscribeDialog from '@/components/follow/UnsubscribeDialog.vue'
+import { useFollowDynamics } from '@/components/follow/useFollowDynamics'
+import { useFollowBlankMenu } from '@/components/follow/useFollowBlankMenu'
+import { useFollowDrag } from '@/components/follow/useFollowDrag'
 /**
  * 订阅页（原「关注/追更」，2026-12-05-7 用户改版）。
  *
@@ -51,57 +60,76 @@ const route = useRoute()
 
 /** 2026-12-08「从哪进回哪」：从频道页/工作台点「订阅」进来时按 ?back= 回来源，否则回工作台 */
 const backTo = readBack(route.query)
-const exitLabel = computed(() => backLabelOf(backTo) || '工作台')
+const exitLabel = computed(() => backLabelOf(backTo) || tr('follow.facda97a'))
 function goExit() {
   router.push(backTo || '/workbench')
 }
 
-/** 当前板块：dynamics=动态（新视频收件箱）/ channels=频道（已订阅创作者）
+/** 当前板块：dynamics=动态（新视频收件箱）/ channels=频道（已订阅创作者）/ collections=合集（合集/播放列表订阅）
  *  2026-12-05-8 用户要求：刷新页面不重置板块选择 → 落 localStorage
  *  2026-12-06：从播放器返回时带 ?tab= 显式指定板块（优先于 localStorage），
  *  保证「从哪个板块点开的视频，回来还停在哪」 */
+type FollowTab = 'dynamics' | 'channels' | 'collections'
 const TAB_KEY = 'v2n_follow_tab'
-const tabFromQuery = route.query.tab === 'channels' || route.query.tab === 'dynamics' ? route.query.tab : null
-const tab = ref<'dynamics' | 'channels'>(
-  tabFromQuery ?? (localStorage.getItem(TAB_KEY) === 'channels' ? 'channels' : 'dynamics'),
-)
-watch(tab, (v) => {
+function tabFromStorage(): FollowTab {
+  const saved = localStorage.getItem(TAB_KEY)
+  if (saved === 'channels' || saved === 'collections') return saved
+  return 'dynamics'
+}
+const tabFromQuery: FollowTab | null =
+  route.query.tab === 'channels' || route.query.tab === 'dynamics' || route.query.tab === 'collections'
+    ? route.query.tab
+    : null
+const tab = ref<FollowTab>(tabFromQuery ?? tabFromStorage())
+watch(tab, (v, old) => {
   try {
     localStorage.setItem(TAB_KEY, v)
   } catch {
     /* ignore */
   }
+  if (old === 'dynamics') void flushSeen()
+  if (v === 'collections') void collectionsPane.value?.reload()
+  if (v === 'dynamics') recordSeen()
 })
+
+/* 合集板块（2026-12-26）：独立组件维护列表与详情，这里只保留 tab 角标计数 */
+const collectionsPane = ref<InstanceType<typeof FollowCollectionsPane> | null>(null)
+const collectionCount = ref(0)
+const collectionNew = ref(0)
+function onCollectionCounts(p: { count: number; newCount: number }) {
+  collectionCount.value = p.count
+  collectionNew.value = p.newCount
+}
 
 const subs = ref<FollowSub[]>([])
 const videos = ref<FollowVideo[]>([])
 const loading = ref(true)
 const checking = ref(false)
+/** 单卡检查中（按订阅 id）：同一订阅检查中再次点击直接忽略，按钮显示 loading/禁用（#106） */
+const checkingIds = reactive(new Set<number>())
+const inboxLoaded = ref(false)
+const {
+  recordSeen,
+  flushSeen,
+  videoMenu,
+  videoMenuItems,
+  onVideoContextMenu,
+  closeVideoMenu,
+  clearDynamicsRed,
+  clearCollectionsRed,
+} = useFollowDynamics({
+  tab,
+  videos,
+  subs,
+  inboxLoaded,
+  load: () => load(),
+  doGenerate: (v) => doGenerate(v),
+  doIgnore: (v) => void doIgnore(v),
+  reloadCollections: () => void collectionsPane.value?.reload(),
+})
 
 /* #90（2026-12-15）：空白右键「总结开启/关闭」（=设置→大模型「生成总结」） */
 const { summary, refreshSummary, toggleSummary } = useSummaryToggle()
-const blankMenu = reactive({ visible: false, x: 0, y: 0 })
-const blankMenuItems = computed<ContextMenuItem[]>(() => [
-  {
-    key: 'summary',
-    label: summary.on ? '总结开启' : '总结关闭',
-    checked: summary.on,
-    disabled: summary.loading,
-    action: () => toggleSummary(),
-  },
-])
-
-function onPageContextMenu(e: MouseEvent) {
-  const t = e.target as Element | null
-  if (t?.closest('.follow-video, .sub-card, .follow-topbar, .follow-paste-wrap, .seg-tabs, button, a, input, textarea, .el-popper')) {
-    return
-  }
-  e.preventDefault()
-  blankMenu.x = e.clientX
-  blankMenu.y = e.clientY
-  blankMenu.visible = true
-  void refreshSummary()
-}
 const checkMsg = ref('')
 
 /* ---------- 左下角操作气泡（2026-12-06 用户需求）----------
@@ -111,35 +139,7 @@ const checkMsg = ref('')
  *   · 先出现的排在上面，后出现的追加在下面；新的把旧的往上挤（flex-column-reverse 反向堆叠）
  *   · 进行中=深色半透明 + spinner；完成=绿色对勾；失败=红色感叹号，数秒后自动消失
  * checkMsg（单条检查气泡）保留：进页自动检查是串行的，用单条更简洁。 */
-interface OpBubble {
-  id: number
-  text: string
-  state: 'running' | 'done' | 'error'
-}
-const opBubbles = ref<OpBubble[]>([])
-let bubbleSeq = 0
-const bubbleTimers = new Map<number, number>()
-
-/** 开一个气泡，返回 id（用于后续更新状态） */
-function pushBubble(text: string): number {
-  const id = ++bubbleSeq
-  opBubbles.value.push({ id, text, state: 'running' })
-  return id
-}
-/** 更新气泡文案/状态；state 为 done/error 时安排自动移除 */
-function settleBubble(id: number, text: string, state: 'done' | 'error') {
-  const b = opBubbles.value.find((x) => x.id === id)
-  if (!b) return
-  b.text = text
-  b.state = state
-  const t = window.setTimeout(() => removeBubble(id), state === 'error' ? 6000 : 3500)
-  bubbleTimers.set(id, t)
-}
-function removeBubble(id: number) {
-  const t = bubbleTimers.get(id)
-  if (t) { window.clearTimeout(t); bubbleTimers.delete(id) }
-  opBubbles.value = opBubbles.value.filter((x) => x.id !== id)
-}
+const { opBubbles, pushBubble, settleBubble, showNewVideosBubble, showCheckResult } = useFollowBubbles()
 
 /* ---------- 工作台后台检查的「新视频」交接（2026-12-11 用户需求）----------
  * 口径：开关开启时，非订阅页（工作台）后台检查保持静默；但用户进入订阅页时**仍要看到左下角提示**。
@@ -157,11 +157,6 @@ function takeBgNewCount(): number {
   } catch {
     return 0
   }
-}
-function showNewVideosBubble(n: number) {
-  if (n <= 0) return
-  const bid = pushBubble(`发现 ${n} 个新视频`)
-  settleBubble(bid, `发现 ${n} 个新视频`, 'done')
 }
 /** 工作台后台检查完成事件：订阅页已打开时直接提示；本页检查中则并入结果 */
 function onBgChecked(ev: Event) {
@@ -190,32 +185,44 @@ const olderSkipped = ref(0)
  *  只重拉收件箱、不动 loading——用户不该看到列表闪一下。 */
 const titleRefresh = usePendingTitleRefresh({
   reload: async () => {
-    const inbox = await listFollowInbox(300)
+    const inbox = await listFollowInbox(300, uiPrefs.showCollectionInFollow)
     videos.value = inbox.items
     olderSkipped.value = inbox.olderSkipped || 0
+    recordSeen()
   },
   hasPending: () => videos.value.some((v) => v.titlePending),
 })
 const totalNew = computed(() => subs.value.reduce((s, x) => s + (x.newCount || 0), 0))
+const { blankMenu, blankMenuItems, onPageContextMenu } = useFollowBlankMenu({
+  tab: () => tab.value,
+  summaryOn: () => summary.on,
+  summaryLoading: () => summary.loading,
+  totalNew: () => totalNew.value,
+  collectionNew: () => collectionNew.value,
+  toggleSummary: () => void toggleSummary(),
+  refreshSummary: () => void refreshSummary(),
+  clearDynamics: () => void clearDynamicsRed(),
+  clearCollections: () => void clearCollectionsRed(),
+})
 
 /** 频道列表分区：置顶 / 其余（2026-12-05-7 用户要求「置顶后的频道之间也可以改变顺序」） */
 const pinnedSubs = computed(() => subs.value.filter((s) => s.pinned === 1))
 const normalSubs = computed(() => subs.value.filter((s) => s.pinned !== 1))
 
-const PLATFORM_LABEL: Record<string, string> = { bilibili: 'B站', youtube: 'YouTube' }
 
 async function load() {
   loading.value = true
   try {
-    const [s, inbox] = await Promise.all([listFollowSubs(), listFollowInbox(300)])
+    const [s, inbox] = await Promise.all([listFollowSubs(uiPrefs.showCollectionInFollow), listFollowInbox(300, uiPrefs.showCollectionInFollow)])
     subs.value = s
     videos.value = inbox.items
-    // 2026-12-06：窗口外已收起的已忽略条数（记录仍在库里用于去重，只是不展示）
     olderSkipped.value = inbox.olderSkipped || 0
-    // #86：有待校正标题的 YouTube 条目 → 隔几秒静默刷新，让换好的原始标题当场出现
+    inboxLoaded.value = true
+    recordSeen()
     titleRefresh.start()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '加载订阅失败')
+    inboxLoaded.value = false
+    ElMessage.error(e instanceof Error ? e.message : tr('follow.669ea7ff'))
   } finally {
     loading.value = false
   }
@@ -228,6 +235,7 @@ async function load() {
  *  即使后台已把本轮检查跑完（本页请求返回 checked=0），也要用左下角气泡告诉用户「已是最新」；
  *  工作台后台发现的 N 个新视频会交接过来补一条「发现 N 个新视频」。
  *  @param manual 顶部按钮点击=true：失败时也弹错误气泡；进页自动检查失败仍只留控制台（不打扰进页）。 */
+/** 批量检查结果气泡（#106 手动 force 与自动共用，实现见 useFollowBubbles）：新增 > 失败 > 暂无更新 > 冷却内已是最新 */
 async function autoCheck(manual = false) {
   if (checking.value) return
   // 先接住工作台后台检查留下的「新视频」计数（后台先完成、本页后挂载的情况）
@@ -243,8 +251,9 @@ async function autoCheck(manual = false) {
   let failed = 0
   let firstError = ''
   try {
-    checkMsg.value = '正在检查订阅更新…'
-    const r = await checkFollowDue()
+    checkMsg.value = tr('follow.91467c6c')
+    // 手动「检查更新」force=true 全量绕过冷却/退避/上限（#106）；自动检查保持原逻辑
+    const r = await checkFollowDue(manual)
     added += r.added || 0
     // 检查期间工作台后台刚好也查完（onBgChecked 会先累积，这里并入同一次提示）
     added += bgPendingNew
@@ -258,27 +267,14 @@ async function autoCheck(manual = false) {
         }
       }
     }
-    if (added > 0) {
-      // 2026-12-06：与其它操作统一到左下角气泡栈（这条原来弹顶部 toast）
-      showNewVideosBubble(added)
-    } else if (failed > 0) {
-      const bid = pushBubble(`检查失败：${(firstError || '平台接口异常').slice(0, 100)}`)
-      settleBubble(bid, `检查失败：${(firstError || '平台接口异常').slice(0, 100)}`, 'error')
-    } else if ((r.checked || 0) > 0) {
-      const bid = pushBubble('检查完成：暂无更新')
-      settleBubble(bid, '检查完成：暂无更新', 'done')
-    } else {
-      // checked=0：所有订阅都在 10 分钟冷却/退避内（常见于工作台后台刚查过）→ 明确提示，不能静默
-      const bid = pushBubble('已是最新（刚刚已检查过）')
-      settleBubble(bid, '已是最新（刚刚已检查过）', 'done')
-    }
+    showCheckResult(r, added, failed, firstError, manual)
     await load()
   } catch (e) {
-    const msg = e instanceof Error ? e.message : '网络异常'
+    const msg = e instanceof Error ? e.message : tr('follow.b04194b2')
     console.warn('[subscribe] 批量检查失败', msg)
     if (manual) {
-      const bid = pushBubble(`检查失败：${msg}`)
-      settleBubble(bid, `检查失败：${msg}`, 'error')
+      const bid = pushBubble(tr('follow.e22112a4', [msg]))
+      settleBubble(bid, tr('follow.e22112a4', [msg]), 'error')
     }
   } finally {
     checking.value = false
@@ -291,43 +287,34 @@ const pasteUrl = ref('')
 const resolving = ref(false)
 const resolveHint = ref('')
 
-function analyzeLink(raw: string): { platform: string; creatorUid?: string; videoUrl?: string } | null {
-  const s = raw.trim()
-  if (!s) return null
-  const bSpace = s.match(/space\.bilibili\.com\/(\d+)/)
-  if (bSpace) return { platform: 'bilibili', creatorUid: bSpace[1] }
-  const ytCh = s.match(/youtube\.com\/channel\/(UC[\w-]+)/)
-  if (ytCh) return { platform: 'youtube', creatorUid: ytCh[1] }
-  const ytAt = s.match(/youtube\.com\/(@[\w.-]+)/)
-  if (ytAt) return { platform: 'youtube', creatorUid: ytAt[1] }
-  if (/bilibili\.com\/video\/|b23\.tv\//.test(s)) return { platform: 'bilibili', videoUrl: s }
-  if (/youtu\.be\/|youtube\.com\/watch/.test(s)) return { platform: 'youtube', videoUrl: s }
-  if (/douyin\.com|iesdouyin\.com/.test(s)) return { platform: 'douyin', videoUrl: s }
-  if (/xiaohongshu\.com|xhslink\.com/.test(s)) return { platform: 'xhs', videoUrl: s }
-  return null
-}
-
 async function onPasteResolve() {
   const raw = pasteUrl.value.trim()
   if (!raw) {
-    ElMessage.warning('请先粘贴链接')
+    ElMessage.warning(tr('follow.8094c893'))
     return
   }
   const a = analyzeLink(raw)
   if (!a) {
-    resolveHint.value = '没认出这个链接。支持：B站主页/视频、YouTube 频道/视频'
+    resolveHint.value = tr('follow.14e2c992')
+    return
+  }
+  if (a.collectionUrl) {
+    resolveHint.value = ''
+    tab.value = 'collections'
+    await nextTick()
+    await collectionsPane.value?.openResolve(raw)
     return
   }
   if (a.platform === 'douyin' || a.platform === 'xhs') {
-    resolveHint.value = `${a.platform === 'douyin' ? '抖音' : '小红书'}暂不支持订阅创作者（平台没提供可靠的作者视频列表接口），这类视频请直接用工作台建任务。`
+    resolveHint.value = tr('follow.1a829d5c', [a.platform === 'douyin' ? tr('follow.d074b26d') : tr('follow.92c0363d')])
     return
   }
   resolving.value = true
-  resolveHint.value = '正在识别创作者…'
+  resolveHint.value = tr('follow.fe827a68')
   try {
     const r = await resolveCreator(raw)
     if (!r || !r.creatorUid) {
-      resolveHint.value = '这个链接拿不到创作者信息，可以试试粘贴创作者主页链接'
+      resolveHint.value = tr('follow.e2e4a1ff')
       return
     }
     addDlg.platform = r.platform || a.platform
@@ -338,14 +325,13 @@ async function onPasteResolve() {
     addDlg.visible = true
     resolveHint.value = r.creatorName
       ? ''
-      : `已识别创作者 ID（${r.creatorUid}），但没拿到名称，请在弹窗里补一下`
+      : tr('follow.1bdbeb3c', [r.creatorUid])
   } catch (e) {
-    resolveHint.value = e instanceof Error ? e.message : '识别失败'
+    resolveHint.value = e instanceof Error ? e.message : tr('follow.b3ae83c0')
   } finally {
     resolving.value = false
   }
 }
-
 /* ---------- 新增订阅 ---------- */
 const addDlg = reactive({
   visible: false,
@@ -364,18 +350,10 @@ onMounted(async () => {
     /* 取不到用默认 10 */
   }
 })
-function openAdd() {
-  addDlg.platform = 'bilibili'
-  addDlg.creatorUid = ''
-  addDlg.creatorName = ''
-  addDlg.avatar = ''
-  addDlg.backfill = defaultBackfill.value
-  addDlg.visible = true
-}
 async function doAdd() {
   const uid = addDlg.creatorUid.trim()
   if (!uid) {
-    ElMessage.warning('请填写创作者 ID 或主页链接')
+    ElMessage.warning(tr('follow.41199bb3'))
     return
   }
   if (/bilibili\.com\/video\/|b23\.tv\/|youtu\.be\/|youtube\.com\/watch/.test(uid)) {
@@ -386,9 +364,9 @@ async function doAdd() {
         addDlg.creatorUid = r.creatorUid
         if (!addDlg.creatorName.trim() && r.creatorName) addDlg.creatorName = r.creatorName
         if (r.avatar) addDlg.avatar = r.avatar
-        ElMessage.info(`已从视频识别出创作者：${r.creatorName || r.creatorUid}`)
+        ElMessage.info(tr('follow.4cc58c92', [r.creatorName || r.creatorUid]))
       } catch (e) {
-        ElMessage.error(e instanceof Error ? e.message : '识别失败')
+        ElMessage.error(e instanceof Error ? e.message : tr('follow.b3ae83c0'))
         return
       }
     }
@@ -396,8 +374,8 @@ async function doAdd() {
   const parsed = parseCreatorInput(addDlg.platform, addDlg.creatorUid.trim())
   if (!parsed) {
     ElMessage.warning(addDlg.platform === 'bilibili'
-      ? '请填写 B站 UID 或 space.bilibili.com/{uid} 链接'
-      : '请填写 YouTube 频道 ID（UC…）、@handle 或频道链接')
+      ? tr('follow.7fc6952e')
+      : tr('follow.e614196e'))
     return
   }
   try {
@@ -411,9 +389,9 @@ async function doAdd() {
     // 2026-12-06：回填已改后台异步（订阅请求只建基线，约 1s 返回）。
     // 提示要说明「正在回填」而不是「已回填完」，否则用户切到频道页看不到历史会以为没生效。
     if (addDlg.backfill > 0) {
-      ElMessage.success(`已订阅，正在后台回填最近 ${addDlg.backfill} 条（稍后自动出现）`)
+      ElMessage.success(tr('follow.153124bc', [addDlg.backfill]))
     } else {
-      ElMessage.success('已订阅（存量视频不打扰，点「回填」可补历史）')
+      ElMessage.success(tr('follow.4822c9d1'))
     }
     const subId = res.id
     addDlg.visible = false
@@ -426,7 +404,7 @@ async function doAdd() {
       void pollBackfillDone(subId, addDlg.backfill)
     }
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '订阅失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('follow.18ab9419'))
   }
 }
 
@@ -441,8 +419,8 @@ async function pollBackfillDone(subId: number, want: number) {
       if (rows.length >= want) {
         await load()
         // 2026-12-06：同样改用左下角气泡（原来弹顶部 toast）
-        const bid = pushBubble('回填完成')
-        settleBubble(bid, `回填完成，新增 ${rows.length} 条历史视频`, 'done')
+        const bid = pushBubble(tr('follow.bedc663f'))
+        settleBubble(bid, tr('follow.88b949d2', [rows.length]), 'done')
         return
       }
     } catch {
@@ -452,140 +430,93 @@ async function pollBackfillDone(subId: number, want: number) {
   // 超时：静默结束（用户可手动点回填）
   await load()
 }
-
-function parseCreatorInput(platform: string, raw: string): string | null {
-  const s = raw.trim()
-  if (platform === 'bilibili') {
-    const m = s.match(/space\.bilibili\.com\/(\d+)/)
-    if (m) return m[1]
-    if (/^\d+$/.test(s)) return s
-    return null
-  }
-  const ch = s.match(/youtube\.com\/channel\/(UC[\w-]+)/)
-  if (ch) return ch[1]
-  const at = s.match(/youtube\.com\/(@[\w.-]+)/) || s.match(/^(@[\w.-]+)$/)
-  if (at) return at[1]
-  if (/^UC[\w-]{20,}$/.test(s)) return s
-  return null
-}
-
 /* ---------- 操作 ---------- */
-/** 手动检查单条（2026-12-06：结果也走左下角气泡，与回填统一；可多条并存） */
-async function doCheckOne(s: FollowSub) {
+/** 手动单卡检查（#106 force=true 跳过冷却/退避；同一订阅检查中忽略重复点击）；retry=true 用于错误行重试态 */
+const retryingId = ref<number | null>(null)
+function doCheckOne(s: FollowSub) {
+  return runSubCheck(s, false)
+}
+function retryCheck(s: FollowSub) {
+  return runSubCheck(s, true)
+}
+async function runSubCheck(s: FollowSub, isRetry: boolean) {
+  if (checkingIds.has(s.id) || (isRetry && retryingId.value != null)) return
+  if (isRetry) retryingId.value = s.id
+  checkingIds.add(s.id)
   const who = s.creatorName || s.creatorUid
-  const id = pushBubble(`正在检查：${who}`)
+  const id = pushBubble(`${isRetry ? tr('follow.827f3430') : tr('follow.15d554cd')}${tr('common.punct.colon')}${who}`)
   try {
-    const r = await checkFollowSub(s.id)
-    settleBubble(id, `检查完成：${who} · ${(r.message || '').replace(/^ok:\s*/, '') || '无更新'}`, 'done')
+    const r = await checkFollowSub(s.id, true)
+    settleBubble(id, tr('follow.4b340fa8', [who, (r.message || '').replace(/^ok:\s*/, '') || tr('follow.10ec6c57')]), 'done')
   } catch (e) {
-    const m = e instanceof Error ? e.message : '检查失败'
-    settleBubble(id, `检查失败：${who} · ${m}`, 'error')
+    const m = e instanceof Error ? e.message : tr('follow.f822d68c')
+    settleBubble(id, tr('follow.2d67d635', [who, m]), 'error')
   } finally {
+    if (isRetry) retryingId.value = null
+    checkingIds.delete(s.id)
     // 2026-12-06：失败时也要刷新——后端把 error 写进了 lastResult，不刷新卡片上看不到原因
     await load()
   }
 }
-
-/** 错误行上的「重试」：force 跳过 30 分钟退避与冷却，用户修好代理/Cookie 后可立刻重查 */
-const retryingId = ref<number | null>(null)
-async function retryCheck(s: FollowSub) {
-  if (retryingId.value != null) return
-  retryingId.value = s.id
-  const who = s.creatorName || s.creatorUid
-  const bid = pushBubble(`正在重试检查：${who}`)
-  try {
-    const r = await checkFollowSub(s.id, true)
-    settleBubble(bid, `检查完成：${who} · ${(r.message || '').replace(/^ok:\s*/, '') || '无更新'}`, 'done')
-  } catch (e) {
-    const m = e instanceof Error ? e.message : '检查失败'
-    settleBubble(bid, `检查失败：${who} · ${m}`, 'error')
-  } finally {
-    retryingId.value = null
-    await load()
-  }
-}
-
 async function doBackfill(s: FollowSub) {
   const who = s.creatorName || s.creatorUid
   // 气泡在同一行显示「回填：名称」，多个订阅同时回填时能分清上下两条是谁
-  const id = pushBubble(`正在回填：${who}`)
+  const id = pushBubble(tr('follow.e42e478f', [who]))
   try {
     const r = await backfillFollowSub(s.id, defaultBackfill.value)
-    const msg = r.message || `已回填 ${r.added} 条`
-    settleBubble(id, `回填完成：${who} · ${msg.replace(/^回填完成，?/, '')}`, 'done')
+    const msg = r.message || tr('follow.e2edcf53', [r.added])
+    settleBubble(id, tr('follow.2796945e', [who, msg.replace(/^回填完成，?/, '')]), 'done')
     await load()
   } catch (e) {
-    const m = e instanceof Error ? e.message : '回填失败'
-    settleBubble(id, `回填失败：${who} · ${m}`, 'error')
+    const m = e instanceof Error ? e.message : tr('follow.0b577230')
+    settleBubble(id, tr('follow.5b826638', [who, m]), 'error')
   }
 }
-
-async function doRemove(s: FollowSub) {
+const unsubTarget = ref<FollowSub | null>(null)
+const unsubVisible = ref(false)
+const unsubBusy = ref(false)
+function doRemove(s: FollowSub) {
+  unsubTarget.value = s
+  unsubVisible.value = true
+}
+async function confirmRemove(payload: { action: UnsubscribeTaskAction; groupMode: UnsubscribeGroupMode }) {
+  const s = unsubTarget.value
+  if (!s || unsubBusy.value) return
+  unsubBusy.value = true
   try {
-    await ElMessageBox.confirm(
-      `取消订阅「${s.creatorName || s.creatorUid}」？收件箱里它的待处理条目会一并删除（已生成的任务不受影响）。`,
-      '取消订阅',
-      { type: 'warning' },
-    )
-  } catch {
-    return
-  }
-  try {
-    await removeFollowSub(s.id)
-    ElMessage.success('已取消订阅')
+    await removeFollowSub(s.id, { generatedTaskAction: payload.action, groupMode: payload.groupMode })
+    unsubVisible.value = false
+    ElMessage.success(tr('follow.f201a498'))
     await load()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '取消失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('follow.4930d7f7'))
+  } finally {
+    unsubBusy.value = false
   }
 }
-
 async function toggleEnabled(s: FollowSub) {
   try {
     await setFollowSubEnabled(s.id, !s.enabled)
     await load()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('follow.0ac7e43b'))
   }
 }
-
 async function doSkipAll(s: FollowSub) {
   try {
     const n = await skipAllFollowNew(s.id)
-    ElMessage.success(`已忽略 ${n} 条`)
+    ElMessage.success(tr('follow.94c0a739', [n]))
     await load()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('follow.0ac7e43b'))
   }
 }
-
 /* 2026-12-15 用户反馈修复：原来是单个 creatingId，连点两张卡时后点会覆盖先点、
  * 先点请求结束又会把后点的 loading 清掉 → 任何时刻最多只有一个卡片显示「生成中」。
  * 改成按视频 id 记的集合，多张卡可以同时在生成，各自转各自的。 */
 const creatingIds = reactive(new Set<number>())
-
-/* ---------- 生成前选总结模板（2026-12-08 用户需求） ----------
- * 设置→常规「生成时选择总结模板」开时，点「生成」先弹窗选模板；
- * 关时沿用**工作台左侧已选的模板**（2026-12-09 用户口径，不再硬用默认模板）。 */
-const tplPickVisible = ref(false)
-/** 弹窗确认后要执行的动作（关开关路径也走这里，统一一处收口） */
-let pendingGen: ((templateId: number | null) => Promise<void>) | null = null
-
-/** 统一的「生成」入口：按设置决定是弹窗选模板，还是直接用工作台当前模板 */
-function askTemplateThen(next: (templateId: number | null) => Promise<void>) {
-  if (!uiPrefs.followTemplatePick) {
-    // 关：跟随工作台左侧选择（0=默认模板，-2 内容总结，-1 灵活总结，>0 自定义）
-    void next(workbenchTemplateId())
-    return
-  }
-  pendingGen = next
-  tplPickVisible.value = true
-}
-async function onTplPickConfirm(templateId: number) {
-  const fn = pendingGen
-  pendingGen = null
-  if (fn) await fn(templateId)
-}
-
+/* 生成前选总结模板（2026-12-08）与合集详情共用 composable */
+const { tplPickVisible, askTemplateThen, onTplPickConfirm, onTplPickCancel } = useFollowTemplatePick()
 /** 动态板块「生成」（2026-12-06 用户口径）：**不跳播放器**——与频道页回填区同口径，
  *  这里是「列表里逐个挑」的场景，生成后任务通常还在排队/处理，跳进去只能看进度，
  *  反而打断继续挑选；留在原页刷新列表（该条移入「已处理」），挑完再去工作台看结果。
@@ -596,48 +527,44 @@ async function doGenerate(v: FollowVideo) {
     // 2026-12-11 用户口径：生成任务也要走左下角气泡（此前只有顶部 toast，页面底部看不到进度/结果）
     const raw = (v.title || v.videoId || '').replace(/\s+/g, ' ').trim()
     const label = raw.length > 28 ? raw.slice(0, 28) + '…' : raw
-    const bid = pushBubble(`正在生成任务：${label}`)
+    const bid = pushBubble(tr('follow.5d29ff76', [label]))
     creatingIds.add(v.id)
     try {
       await createTaskFromFollowVideo(v.id, templateId)
-      settleBubble(bid, `任务已创建：${label}`, 'done')
+      settleBubble(bid, tr('follow.f62689bd', [label]), 'done')
       await load()
     } catch (e) {
-      settleBubble(bid, `生成失败：${label} · ${e instanceof Error ? e.message : '未知错误'}`, 'error')
+      settleBubble(bid, tr('follow.a5eb16a1', [label, e instanceof Error ? e.message : tr('follow.2ee71b5d')]), 'error')
     } finally {
       creatingIds.delete(v.id)
     }
   })
 }
-
 async function doIgnore(v: FollowVideo) {
   try {
     await setFollowVideoState(v.id, 'skipped')
     await load()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('follow.0ac7e43b'))
   }
 }
-
 async function doRestore(v: FollowVideo) {
   try {
     await setFollowVideoState(v.id, 'new')
     await load()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('follow.0ac7e43b'))
   }
 }
-
 async function togglePin(s: FollowSub) {
   try {
     await setFollowSubPinned(s.id, s.pinned !== 1)
     await load()
-    ElMessage.success(s.pinned === 1 ? '已取消置顶' : '已置顶')
+    ElMessage.success(s.pinned === 1 ? tr('follow.a3734851') : tr('follow.a59f28d8'))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('follow.0ac7e43b'))
   }
 }
-
 /* ---------- 编辑订阅（2026-12-05-8 用户需求：可修改名称与头像） ---------- */
 const editDlg = reactive({ visible: false, id: 0, creatorName: '', avatar: '', platform: '', creatorUid: '' })
 const editSaving = ref(false)
@@ -656,114 +583,33 @@ async function doSaveEdit() {
       creatorName: editDlg.creatorName.trim(),
       avatar: editDlg.avatar.trim(),
     })
-    ElMessage.success('已保存')
+    ElMessage.success(tr('follow.ae24e786'))
     editDlg.visible = false
     await load()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '保存失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('follow.00eeaafb'))
   } finally {
     editSaving.value = false
   }
 }
-
 /* ---------- 频道拖拽排序（2026-12-05-7 用户需求） ----------
  * 口径：置顶区与普通区各自独立拖动排序，互不跨越（跨区排序容易让用户困惑「置顶怎么跑到后面了」）；
  * 松手后把**合并后的完整顺序**（置顶在前 + 普通在后）一次性提交，后端按序写 sort_order。 */
-const dragId = ref<number | null>(null)
-const dropTargetId = ref<number | null>(null)
 /** 拖动结束把当前 DOM 顺序提交后端 */
 async function persistOrder() {
   const ids = subs.value.map((s) => s.id)
   try {
     await reorderFollowSubs(ids)
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '保存顺序失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('follow.624fdff1'))
     await load()
   }
 }
-/** 同区内移动（置顶内只与置顶交换，普通内只与普通交换） */
-function moveWithin(list: FollowSub[], fromId: number, toId: number) {
-  const fi = list.findIndex((s) => s.id === fromId)
-  const ti = list.findIndex((s) => s.id === toId)
-  if (fi < 0 || ti < 0 || fi === ti) return false
-  const arr = [...list]
-  const [moved] = arr.splice(fi, 1)
-  arr.splice(ti, 0, moved)
-  // 写回 subs：保持「置顶在前，普通在后」的全局顺序
-  subs.value = [...arr.filter((s) => s.pinned === 1), ...arr.filter((s) => s.pinned !== 1)]
-  return true
-}
-function onDragStart(s: FollowSub) {
-  dragId.value = s.id
-}
-function onDragOver(s: FollowSub, e: DragEvent) {
-  if (dragId.value == null || dragId.value === s.id) return
-  const from = subs.value.find((x) => x.id === dragId.value)
-  const to = s
-  if (!from || !to) return
-  // 只在同区（同为置顶或同为普通）之间允许放置
-  if ((from.pinned === 1) !== (to.pinned === 1)) return
-  e.preventDefault()
-  dropTargetId.value = s.id
-}
-async function onDrop(s: FollowSub) {
-  const fromId = dragId.value
-  dragId.value = null
-  dropTargetId.value = null
-  if (fromId == null || fromId === s.id) return
-  const list = s.pinned === 1 ? pinnedSubs.value : normalSubs.value
-  if (moveWithin(list, fromId, s.id)) await persistOrder()
-}
-function onDragEnd() {
-  dragId.value = null
-  dropTargetId.value = null
-}
-
-/** 时长 mm:ss（超过 1 小时 -> h:mm:ss）；之前直接显示「2028s」不好读 */
-function fmtDur(sec: number): string {
-  const t = Math.max(0, Math.round(sec))
-  const h = Math.floor(t / 3600)
-  const m = Math.floor((t % 3600) / 60)
-  const s = t % 60
-  const mm = h > 0 ? String(m).padStart(2, '0') : String(m)
-  const ss = String(s).padStart(2, '0')
-  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`
-}
-
-function fmtTime(s: string | null): string {
-  if (!s) return '从未'
-  const d = new Date(s)
-  const diff = Date.now() - d.getTime()
-  if (diff < 60_000) return '刚刚'
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`
-  return `${d.getMonth() + 1}-${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-function creatorInitial(s: FollowSub): string {
-  return (s.creatorName || s.creatorUid || '?').trim().charAt(0).toUpperCase()
-}
-
+const { dragId, dropTargetId, onDragStart, onDragOver, onDrop, onDragEnd } = useFollowDrag({
+  subs,
+  persistOrder,
+})
 /** 进入创作者的专属任务页（复用工作台笔记体系，去掉搜索栏） */
-/** 从任意文本里提取「订阅可用的链接」（2026-12-06：与工作台粘贴框同款体验）。
- *  与工作台 extractUrlsFromText 的差别：这里还要认**创作者主页**（space/tube @handle），
- *  而不只是视频链接——订阅页两种都接受（主页→直接订阅；视频→先反查作者）。
- *  只做粗筛，具体平台/ID 解析交给后面的 analyzeLink / 后端 resolveCreator。 */
-function extractSubscribeUrl(raw: string): string | null {
-  const text = (raw || '').trim()
-  if (!text) return null
-  // ① 带协议的链接（分享文本里通常夹在标题/推广语中间）
-  const withProto = text.match(/https?:\/\/[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+/g) || []
-  const cleaned = withProto.map((u) => u.replace(/[),.;!?'"]+$/, ''))
-  const hit = cleaned.find((u) => /space\.bilibili\.com|bilibili\.com\/video|b23\.tv|youtube\.com|youtu\.be|youtu/.test(u))
-  if (hit) return hit
-  // ② 无协议裸串（用户直接复制 "space.bilibili.com/123" 或 "@handle"）
-  const bare = text.match(/(space\.bilibili\.com\/\d+|bilibili\.com\/video\/BV[\w]+|b23\.tv\/[\w]+|youtube\.com\/(?:@[\w.-]+|channel\/UC[\w-]+|watch\?v=[\w-]+)|youtu\.be\/[\w-]+)/i)
-  if (bare) return 'https://' + bare[1]
-  // ③ 全无命中：整段原样交给后端报明确错误（不吞用户输入）
-  return cleaned[0] || text
-}
-
 /** 点击输入框：剪贴板里有可用链接就自动填入（2026-12-06 用户需求「和工作台的连接框效果类似」）。
  *  非安全上下文（局域网 http 访问）或用户拒绝剪贴板权限时静默跳过，手动粘贴照常可用。 */
 async function onPasteInputClick() {
@@ -780,7 +626,6 @@ async function onPasteInputClick() {
     /* 权限被拒/非安全上下文：忽略，不打扰 */
   }
 }
-
 /** 手动粘贴时同样只保留链接（分享文本里的标题/推广语自动剥掉） */
 function onPasteInputPaste(e: ClipboardEvent) {
   const url = extractSubscribeUrl(e.clipboardData?.getData('text') ?? '')
@@ -788,24 +633,6 @@ function onPasteInputPaste(e: ClipboardEvent) {
   e.preventDefault()
   pasteUrl.value = url
 }
-
-/** 创作者平台主页 URL（2026-12-06 用户需求：点名称条跳到对应平台频道主页）。
- *  优先用后端给的 sourceUrl（订阅时落库的就是主页地址）；没有则按平台+uid 兜底拼。
- *  YouTube 的 sourceUrl 形如 .../channel/UC.../videos —— 去掉末尾 /videos 落到「首页」更符合「频道主页」语义。 */
-function creatorHomeUrl(s: FollowSub): string | null {
-  let u = (s.sourceUrl || '').trim()
-  if (!u) {
-    if (s.platform === 'bilibili') u = `https://space.bilibili.com/${s.creatorUid}`
-    else if (s.platform === 'youtube') {
-      u = s.creatorUid.startsWith('@')
-        ? `https://www.youtube.com/${s.creatorUid}`
-        : `https://www.youtube.com/channel/${s.creatorUid}`
-    } else return null
-  }
-  // 去掉平台子页后缀：YouTube 的 /videos、B站 的 /video，落到创作者「首页」
-  return u.replace(/\/(videos?)\/?$/, '')
-}
-
 function openCreatorTasks(s: FollowSub) {
   router.push({
     path: `/channel/${s.id}`,
@@ -814,23 +641,31 @@ function openCreatorTasks(s: FollowSub) {
     query: { name: s.creatorName || s.creatorUid, platform: s.platform, uid: s.creatorUid, back: route.fullPath },
   })
 }
-
+/** 顶部「检查更新」：手动（manual=true）强制全量检查创作者订阅 + 合集订阅；自动检查保持原冷却逻辑 */
+async function checkAll(manual = false) {
+  await autoCheck(manual)
+  await collectionsPane.value?.checkDue(manual)
+}
 onMounted(async () => {
   // 2026-12-11：接住工作台后台检查的「发现新视频」提示（跨路由交接，见 BG_NEW_KEY / onBgChecked）
   window.addEventListener('v2n-follow-bg-check', onBgChecked)
   await load()
   autoCheck()
+  void collectionsPane.value?.checkDue(false)
 })
-onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChecked))
+onBeforeUnmount(() => {
+  window.removeEventListener('v2n-follow-bg-check', onBgChecked)
+  void flushSeen()
+})
 </script>
 
 <template>
   <div class="follow-page" @contextmenu="onPageContextMenu">
     <div class="follow-topbar">
       <el-button text :icon="ArrowLeft" @click="goExit">{{ exitLabel }}</el-button>
-      <span class="follow-title">订阅</span>
+      <span class="follow-title">{{ $t('follow.2e08f7e3') }}</span>
       <div class="follow-actions">
-        <el-button :icon="Refresh" :loading="checking" @click="autoCheck(true)">检查更新</el-button>
+        <el-button :icon="Refresh" :loading="checking" @click="checkAll(true)">{{ $t('follow.de020a6d') }}</el-button>
       </div>
     </div>
 
@@ -842,7 +677,7 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
       <div class="follow-paste">
         <el-input
           v-model="pasteUrl"
-          placeholder="粘贴创作者主页或视频链接：space.bilibili.com/{uid} / youtube.com/@xxx / bilibili.com/video/BV… / youtu.be/…"
+          :placeholder="$t('follow.ef8f0e0f')"
           clearable
           class="paste-input"
           @click="onPasteInputClick"
@@ -853,7 +688,7 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
             <el-icon><Link /></el-icon>
           </template>
         </el-input>
-        <el-button type="primary" :loading="resolving" @click="onPasteResolve">识别并订阅</el-button>
+        <el-button type="primary" :loading="resolving" @click="onPasteResolve">{{ $t('follow.2758415d') }}</el-button>
       </div>
       <div v-if="resolveHint" class="paste-hint">{{ resolveHint }}</div>
     </div>
@@ -861,12 +696,17 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
     <!-- 板块导航（参考 B 站订阅页：动态 / 频道） -->
     <div class="seg-tabs">
       <button class="seg-tab" :class="{ on: tab === 'dynamics' }" @click="tab = 'dynamics'">
-        动态
+        {{ $t('follow.29cb8b76') }}
         <span v-if="totalNew > 0" class="seg-badge">{{ totalNew }}</span>
       </button>
       <button class="seg-tab" :class="{ on: tab === 'channels' }" @click="tab = 'channels'">
-        频道
+        {{ $t('follow.79eed81d') }}
         <span class="seg-count">{{ subs.length }}</span>
+      </button>
+      <button class="seg-tab" :class="{ on: tab === 'collections' }" @click="tab = 'collections'">
+        {{ $t('follow.c1e3f205') }}
+        <span v-if="collectionNew > 0" class="seg-badge">{{ collectionNew }}</span>
+        <span v-else class="seg-count">{{ collectionCount }}</span>
       </button>
     </div>
 
@@ -875,14 +715,14 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
       <template v-if="tab === 'dynamics'">
         <section class="follow-section">
           <div class="follow-sec-head">
-            <span class="follow-sec-title">新视频</span>
-            <span class="follow-sec-hint">订阅只探测不建任务，点「生成」才处理</span>
+            <span class="follow-sec-title">{{ $t('follow.0f4361c0') }}</span>
+            <span class="follow-sec-hint">{{ $t('follow.b34b3793') }}</span>
           </div>
           <div v-if="!pendingVideos.length" class="follow-empty">
-            {{ subs.length ? '暂无新视频。有新投稿时进页会自动检查。' : '还没有订阅任何频道，切到「频道」板块添加。' }}
+            {{ subs.length ? $t('follow.ea12c172') : $t('follow.e986c947') }}
           </div>
           <div v-else class="follow-videos">
-            <div v-for="v in pendingVideos" :key="v.id" class="follow-video">
+            <div v-for="v in pendingVideos" :key="v.id" class="follow-video" @contextmenu="onVideoContextMenu($event, v)">
               <div class="fv-cover">
                 <img v-if="v.cover" :src="coverDirect(v)" referrerpolicy="no-referrer" alt="" @error="(e: Event) => { if (!onCoverError(e, v)) (e.target as HTMLImageElement).style.display = 'none' }" />
                 <el-icon v-else :size="22"><VideoPlay /></el-icon>
@@ -891,15 +731,18 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
                 <!-- 2026-12-06 用户需求「卡片上的视频名称要可以点进打开原视频」：
                      有 videoUrl 就是外链（新窗口打开，不打断订阅页的挑选流程）；
                      极少数缺链接的条目退回纯文本，不做成点了没反应的假链接。 -->
-                <a
-                  v-if="v.videoUrl"
-                  class="fv-title fv-title-link"
-                  :href="v.videoUrl"
-                  target="_blank"
-                  rel="noopener"
-                  :title="`在 ${PLATFORM_LABEL[v.platform || ''] || v.platform} 打开原视频：${v.title || ''}`"
-                >{{ v.title || '(暂无标题)' }}</a>
-                <div v-else class="fv-title" :title="v.title || ''">{{ v.title || '(暂无标题)' }}</div>
+                <div class="fv-title-row">
+                  <span v-if="isUnreadNew(v)" class="fv-new-dot" :title="$t('follow.b8bca902')" :aria-label="$t('follow.b8bca902')" />
+                  <a
+                    v-if="v.videoUrl"
+                    class="fv-title fv-title-link"
+                    :href="v.videoUrl"
+                    target="_blank"
+                    rel="noopener"
+                    :title="$t('follow.a6510480', [PLATFORM_LABEL[v.platform || ''] || v.platform, v.title || ''])"
+                  >{{ v.title || $t('follow.8ca27eff') }}</a>
+                  <div v-else class="fv-title" :title="v.title || ''">{{ v.title || $t('follow.8ca27eff') }}</div>
+                </div>
                 <div class="fv-meta">
                   <span>{{ PLATFORM_LABEL[v.platform || ''] || v.platform }}</span>
                   <span>·</span>
@@ -909,12 +752,12 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
                        2026-12-11 起跟随设置「订阅/创作者视频页卡片时间」（uiPrefs.cardTimeModeFollow）：
                        published=发布时间（缺失回退 createdAt 并标注「发现于」）；created=始终显示发现时间。 -->
                   <span v-if="uiPrefs.cardTimeModeFollow === 'published' && v.publishedAt">· {{ fmtTime(v.publishedAt) }}</span>
-                  <span v-else>· 发现于 {{ fmtTime(v.createdAt) }}</span>
+                  <span v-else>{{ $t('follow.e9c5fd5b') }} {{ fmtTime(v.createdAt) }}</span>
                 </div>
               </div>
               <div class="fv-actions">
-                <el-button size="small" type="primary" :loading="creatingIds.has(v.id)" @click="doGenerate(v)">生成</el-button>
-                <el-button size="small" text @click="doIgnore(v)">忽略</el-button>
+                <el-button size="small" type="primary" :loading="creatingIds.has(v.id)" @click="doGenerate(v)">{{ $t('follow.a328d9a7') }}</el-button>
+                <el-button size="small" text @click="doIgnore(v)">{{ $t('follow.bf836e0e') }}</el-button>
               </div>
             </div>
           </div>
@@ -924,8 +767,8 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
                已生成任务的视频不再出现在这里（任务去工作台/频道页看），避免列表无限增长。 -->
         <section v-if="doneVideos.length || olderSkipped > 0" class="follow-section">
           <div class="follow-sec-head clickable" @click="showDone = !showDone">
-            <span class="follow-sec-title">已忽略（{{ doneVideos.length }}）</span>
-            <span class="follow-sec-hint">{{ showDone ? '收起' : '展开' }}</span>
+            <span class="follow-sec-title">{{ $t('follow.e8b1004b') }}{{ doneVideos.length }}{{ $t('common.punct.rparen') }}</span>
+            <span class="follow-sec-hint">{{ showDone ? $t('follow.ae43229c') : $t('follow.598d1f45') }}</span>
           </div>
           <div v-show="showDone" class="follow-videos">
             <div v-for="v in doneVideos" :key="v.id" class="follow-video done">
@@ -941,36 +784,36 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
                   :href="v.videoUrl"
                   target="_blank"
                   rel="noopener"
-                  :title="`在 ${PLATFORM_LABEL[v.platform || ''] || v.platform} 打开原视频：${v.title || ''}`"
-                >{{ v.title || '(暂无标题)' }}</a>
-                <div v-else class="fv-title" :title="v.title || ''">{{ v.title || '(暂无标题)' }}</div>
+                  :title="$t('follow.a6510480', [PLATFORM_LABEL[v.platform || ''] || v.platform, v.title || ''])"
+                >{{ v.title || $t('follow.8ca27eff') }}</a>
+                <div v-else class="fv-title" :title="v.title || ''">{{ v.title || $t('follow.8ca27eff') }}</div>
                 <div class="fv-meta">
                   <span>{{ v.creatorName || v.creatorUid }}</span>
                   <span>·</span>
-                  <span>已忽略</span>
+                  <span>{{ $t('follow.f92a675d') }}</span>
                 </div>
               </div>
               <div class="fv-actions">
-                <el-button size="small" text @click="doRestore(v)">撤回</el-button>
+                <el-button size="small" text @click="doRestore(v)">{{ $t('follow.6ff053a4') }}</el-button>
               </div>
             </div>
             <!-- 窗口外已收起的已忽略条数（记录仍在库里用于去重，只是不展示） -->
             <div v-if="olderSkipped > 0" class="follow-more-hint">
-              更早的 {{ olderSkipped }} 条已收起（仍记录在案，不会重复推送）
+              {{ $t('follow.9fcb36ec') }} {{ olderSkipped }} {{ $t('follow.0cb41c43') }}
             </div>
           </div>
         </section>
       </template>
 
       <!-- ============ 板块二：频道（已订阅创作者卡片 + 拖拽排序 + 置顶） ============ -->
-      <template v-else>
-        <div class="chan-hint">点击头像进入该频道的任务页 · 拖动卡片调整顺序 · ⭐ 置顶</div>
+      <template v-else-if="tab === 'channels'">
+        <div class="chan-hint">{{ $t('follow.4883138d') }}</div>
 
         <!-- 置顶区 -->
         <section v-if="pinnedSubs.length" class="follow-section">
           <div class="follow-sec-head">
-            <span class="follow-sec-title">置顶</span>
-            <span class="follow-sec-hint">{{ pinnedSubs.length }} 个</span>
+            <span class="follow-sec-title">{{ $t('follow.484ade20') }}</span>
+            <span class="follow-sec-hint">{{ pinnedSubs.length }} {{ $t('follow.590003c3') }}</span>
           </div>
           <div class="chan-grid">
             <div
@@ -984,11 +827,11 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
               @drop.prevent="onDrop(s)"
               @dragend="onDragEnd"
             >
-              <span class="chan-pin on" title="取消置顶" @click.stop="togglePin(s)">
+              <span class="chan-pin on" :title="$t('follow.daef1922')" @click.stop="togglePin(s)">
                 <el-icon><Star /></el-icon>
               </span>
-              <div class="chan-avatar" :title="`进入「${s.creatorName || s.creatorUid}」的任务页`" @click="openCreatorTasks(s)">
-                <img v-if="s.avatar" :src="s.avatar" referrerpolicy="no-referrer" alt="" />
+              <div class="chan-avatar" :title="$t('follow.9509c5df', [s.creatorName || s.creatorUid])" @click="openCreatorTasks(s)">
+                <img v-if="s.avatar" :src="httpsSafeUrl(s.avatar)" referrerpolicy="no-referrer" alt="" />
                 <span v-else>{{ creatorInitial(s) }}</span>
                 <span v-if="s.newCount > 0" class="chan-badge">{{ s.newCount }}</span>
               </div>
@@ -1000,24 +843,24 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
                 :href="creatorHomeUrl(s)!"
                 target="_blank"
                 rel="noopener"
-                :title="`在 ${PLATFORM_LABEL[s.platform] || s.platform} 打开「${s.creatorName || s.creatorUid}」的主页`"
+                :title="$t('follow.49267d72', [PLATFORM_LABEL[s.platform] || s.platform, s.creatorName || s.creatorUid])"
                 @click.stop
               >{{ s.creatorName || s.creatorUid }}</a>
               <div v-else class="chan-name" :title="s.creatorName || s.creatorUid">{{ s.creatorName || s.creatorUid }}</div>
               <div class="chan-meta">{{ PLATFORM_LABEL[s.platform] || s.platform }} · {{ fmtTime(s.lastCheckedAt) }}</div>
               <div class="chan-actions">
-                <el-button size="small" text @click="doCheckOne(s)">检查</el-button>
-                <el-button size="small" text @click="doBackfill(s)">回填</el-button>
+                <el-button size="small" text :loading="checkingIds.has(s.id)" :disabled="checkingIds.has(s.id)" @click="doCheckOne(s)">{{ $t('follow.cd5387f6') }}</el-button>
+                <el-button size="small" text @click="doBackfill(s)">{{ $t('follow.b15cf729') }}</el-button>
                 <el-dropdown trigger="click">
                   <el-button size="small" text>···</el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item @click="togglePin(s)">{{ s.pinned === 1 ? '取消置顶' : '置顶' }}</el-dropdown-item>
-                      <el-dropdown-item @click="openEdit(s)">编辑订阅</el-dropdown-item>
-                      <el-dropdown-item @click="toggleEnabled(s)">{{ s.enabled ? '停用检查' : '启用检查' }}</el-dropdown-item>
-                      <el-dropdown-item v-if="s.newCount > 0" @click="doSkipAll(s)">全部忽略（{{ s.newCount }}）</el-dropdown-item>
+                      <el-dropdown-item @click="togglePin(s)">{{ s.pinned === 1 ? $t('follow.daef1922') : $t('follow.484ade20') }}</el-dropdown-item>
+                      <el-dropdown-item @click="openEdit(s)">{{ $t('follow.1ccd564a') }}</el-dropdown-item>
+                      <el-dropdown-item @click="toggleEnabled(s)">{{ s.enabled ? $t('follow.4c6f282c') : $t('follow.3c751759') }}</el-dropdown-item>
+                      <el-dropdown-item v-if="s.newCount > 0" @click="doSkipAll(s)">{{ $t('follow.352c6374') }}{{ s.newCount }}{{ $t('common.punct.rparen') }}</el-dropdown-item>
                       <el-dropdown-item divided @click="doRemove(s)">
-                        <el-icon><Delete /></el-icon>取消订阅
+                        <el-icon><Delete /></el-icon>{{ $t('follow.640d3095') }}
                       </el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
@@ -1027,8 +870,8 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
                    只能干等；点这里走 force 跳过退避直接重查。 -->
               <div v-if="s.lastResult?.startsWith('error')" class="chan-err" :title="s.lastResult">
                 <span class="chan-err-text">{{ s.lastResult.slice(6) }}</span>
-                <button type="button" class="chan-err-retry" :disabled="retryingId === s.id" @click.stop="retryCheck(s)">
-                  {{ retryingId === s.id ? '重试中…' : '重试' }}
+                <button type="button" class="chan-err-retry" :disabled="retryingId === s.id || checkingIds.has(s.id)" @click.stop="retryCheck(s)">
+                  {{ retryingId === s.id ? $t('follow.b174dc4a') : $t('follow.2d186d1c') }}
                 </button>
               </div>
             </div>
@@ -1038,13 +881,13 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
         <!-- 全部频道 -->
         <section class="follow-section">
           <div class="follow-sec-head">
-            <span class="follow-sec-title">{{ pinnedSubs.length ? '全部频道' : '已订阅频道' }}</span>
-            <span class="follow-sec-hint">{{ normalSubs.length }} 个</span>
+            <span class="follow-sec-title">{{ pinnedSubs.length ? $t('follow.ce26fe9b') : $t('follow.637e98a7') }}</span>
+            <span class="follow-sec-hint">{{ normalSubs.length }} {{ $t('follow.590003c3') }}</span>
           </div>
           <div v-if="!normalSubs.length && !pinnedSubs.length" class="follow-empty">
-            还没有订阅频道，用上方粘贴框或右上「＋订阅」添加。
+            {{ $t('follow.1e7a0f8d') }}
           </div>
-          <div v-else-if="!normalSubs.length" class="follow-empty sm">全部频道都已置顶</div>
+          <div v-else-if="!normalSubs.length" class="follow-empty sm">{{ $t('follow.496474f1') }}</div>
           <div v-else class="chan-grid">
             <div
               v-for="s in normalSubs"
@@ -1057,11 +900,11 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
               @drop.prevent="onDrop(s)"
               @dragend="onDragEnd"
             >
-              <span class="chan-pin" title="置顶" @click.stop="togglePin(s)">
+              <span class="chan-pin" :title="$t('follow.484ade20')" @click.stop="togglePin(s)">
                 <el-icon><Star /></el-icon>
               </span>
-              <div class="chan-avatar" :title="`进入「${s.creatorName || s.creatorUid}」的任务页`" @click="openCreatorTasks(s)">
-                <img v-if="s.avatar" :src="s.avatar" referrerpolicy="no-referrer" alt="" />
+              <div class="chan-avatar" :title="$t('follow.9509c5df', [s.creatorName || s.creatorUid])" @click="openCreatorTasks(s)">
+                <img v-if="s.avatar" :src="httpsSafeUrl(s.avatar)" referrerpolicy="no-referrer" alt="" />
                 <span v-else>{{ creatorInitial(s) }}</span>
                 <span v-if="s.newCount > 0" class="chan-badge">{{ s.newCount }}</span>
               </div>
@@ -1073,24 +916,24 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
                 :href="creatorHomeUrl(s)!"
                 target="_blank"
                 rel="noopener"
-                :title="`在 ${PLATFORM_LABEL[s.platform] || s.platform} 打开「${s.creatorName || s.creatorUid}」的主页`"
+                :title="$t('follow.49267d72', [PLATFORM_LABEL[s.platform] || s.platform, s.creatorName || s.creatorUid])"
                 @click.stop
               >{{ s.creatorName || s.creatorUid }}</a>
               <div v-else class="chan-name" :title="s.creatorName || s.creatorUid">{{ s.creatorName || s.creatorUid }}</div>
               <div class="chan-meta">{{ PLATFORM_LABEL[s.platform] || s.platform }} · {{ fmtTime(s.lastCheckedAt) }}</div>
               <div class="chan-actions">
-                <el-button size="small" text @click="doCheckOne(s)">检查</el-button>
-                <el-button size="small" text @click="doBackfill(s)">回填</el-button>
+                <el-button size="small" text :loading="checkingIds.has(s.id)" :disabled="checkingIds.has(s.id)" @click="doCheckOne(s)">{{ $t('follow.cd5387f6') }}</el-button>
+                <el-button size="small" text @click="doBackfill(s)">{{ $t('follow.b15cf729') }}</el-button>
                 <el-dropdown trigger="click">
                   <el-button size="small" text>···</el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item @click="togglePin(s)">置顶</el-dropdown-item>
-                      <el-dropdown-item @click="openEdit(s)">编辑订阅</el-dropdown-item>
-                      <el-dropdown-item @click="toggleEnabled(s)">{{ s.enabled ? '停用检查' : '启用检查' }}</el-dropdown-item>
-                      <el-dropdown-item v-if="s.newCount > 0" @click="doSkipAll(s)">全部忽略（{{ s.newCount }}）</el-dropdown-item>
+                      <el-dropdown-item @click="togglePin(s)">{{ $t('follow.484ade20') }}</el-dropdown-item>
+                      <el-dropdown-item @click="openEdit(s)">{{ $t('follow.1ccd564a') }}</el-dropdown-item>
+                      <el-dropdown-item @click="toggleEnabled(s)">{{ s.enabled ? $t('follow.4c6f282c') : $t('follow.3c751759') }}</el-dropdown-item>
+                      <el-dropdown-item v-if="s.newCount > 0" @click="doSkipAll(s)">{{ $t('follow.352c6374') }}{{ s.newCount }}{{ $t('common.punct.rparen') }}</el-dropdown-item>
                       <el-dropdown-item divided @click="doRemove(s)">
-                        <el-icon><Delete /></el-icon>取消订阅
+                        <el-icon><Delete /></el-icon>{{ $t('follow.640d3095') }}
                       </el-dropdown-item>
                     </el-dropdown-menu>
                   </template>
@@ -1100,14 +943,23 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
                    只能干等；点这里走 force 跳过退避直接重查。 -->
               <div v-if="s.lastResult?.startsWith('error')" class="chan-err" :title="s.lastResult">
                 <span class="chan-err-text">{{ s.lastResult.slice(6) }}</span>
-                <button type="button" class="chan-err-retry" :disabled="retryingId === s.id" @click.stop="retryCheck(s)">
-                  {{ retryingId === s.id ? '重试中…' : '重试' }}
+                <button type="button" class="chan-err-retry" :disabled="retryingId === s.id || checkingIds.has(s.id)" @click.stop="retryCheck(s)">
+                  {{ retryingId === s.id ? $t('follow.b174dc4a') : $t('follow.2d186d1c') }}
                 </button>
               </div>
             </div>
           </div>
         </section>
       </template>
+
+      <!-- ============ 板块三：合集（合集/播放列表订阅，独立组件） ============ -->
+      <FollowCollectionsPane
+        v-show="tab === 'collections'"
+        ref="collectionsPane"
+        :default-backfill="defaultBackfill"
+        @counts="onCollectionCounts"
+        @added="pasteUrl = ''"
+      />
     </div>
     </div>  <!-- /follow-scroll -->
 
@@ -1139,82 +991,89 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
     </div>
 
     <!-- 编辑订阅弹窗（2026-12-05-8 用户需求：可修改名称与头像） -->
-    <el-dialog v-model="editDlg.visible" title="编辑订阅" width="520px" :close-on-click-modal="false" :persistent="false">
+    <el-dialog v-model="editDlg.visible" :title="$t('follow.1ccd564a')" width="520px" :close-on-click-modal="false" :persistent="false">
       <div class="add-form">
         <div class="add-row">
-          <span class="add-label">平台</span>
+          <span class="add-label">{{ $t('follow.a15a14ac') }}</span>
           <span class="edit-fixed">{{ PLATFORM_LABEL[editDlg.platform] || editDlg.platform }} · {{ editDlg.creatorUid }}</span>
         </div>
         <div class="add-row">
-          <span class="add-label">名称</span>
-          <el-input v-model="editDlg.creatorName" placeholder="频道显示名称（留空则显示创作者 ID）" clearable />
+          <span class="add-label">{{ $t('follow.f0cfd997') }}</span>
+          <el-input v-model="editDlg.creatorName" :placeholder="$t('follow.19bf21ba')" clearable />
         </div>
         <div class="add-row">
-          <span class="add-label">头像</span>
-          <el-input v-model="editDlg.avatar" placeholder="头像图片 URL（留空则显示名称首字母）" clearable />
+          <span class="add-label">{{ $t('follow.a1940dd7') }}</span>
+          <el-input v-model="editDlg.avatar" :placeholder="$t('follow.42d2dd4b')" clearable />
         </div>
         <div class="edit-preview">
           <div class="chan-avatar sm">
-            <img v-if="editDlg.avatar" :src="editDlg.avatar" referrerpolicy="no-referrer" alt=""
+            <img v-if="editDlg.avatar" :src="httpsSafeUrl(editDlg.avatar)" referrerpolicy="no-referrer" alt=""
               @error="($event.target as HTMLImageElement).style.display = 'none'" />
             <span v-else>{{ (editDlg.creatorName || editDlg.creatorUid || '?').trim().charAt(0).toUpperCase() }}</span>
           </div>
           <div class="edit-preview-text">
-            <div class="edit-preview-name">{{ editDlg.creatorName || editDlg.creatorUid || '未命名' }}</div>
-            <div class="edit-preview-hint">卡片预览</div>
+            <div class="edit-preview-name">{{ editDlg.creatorName || editDlg.creatorUid || $t('follow.c8895e70') }}</div>
+            <div class="edit-preview-hint">{{ $t('follow.ff3d543e') }}</div>
           </div>
         </div>
       </div>
       <template #footer>
-        <el-button @click="editDlg.visible = false">取消</el-button>
-        <el-button type="primary" :loading="editSaving" @click="doSaveEdit">保存</el-button>
+        <el-button @click="editDlg.visible = false">{{ $t('follow.be329399') }}</el-button>
+        <el-button type="primary" :loading="editSaving" @click="doSaveEdit">{{ $t('follow.0d228337') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 新增订阅弹窗 -->
-    <el-dialog v-model="addDlg.visible" title="订阅创作者" width="520px" :close-on-click-modal="false" :persistent="false">
+    <el-dialog v-model="addDlg.visible" :title="$t('follow.8905f4bb')" width="520px" :close-on-click-modal="false" :persistent="false">
       <div class="add-form">
         <div class="add-row">
-          <span class="add-label">平台</span>
+          <span class="add-label">{{ $t('follow.a15a14ac') }}</span>
           <el-radio-group v-model="addDlg.platform">
-            <el-radio-button value="bilibili">B站</el-radio-button>
+            <el-radio-button value="bilibili">{{ $t('follow.7de749e4') }}</el-radio-button>
             <el-radio-button value="youtube">YouTube</el-radio-button>
           </el-radio-group>
         </div>
         <div class="add-row">
-          <span class="add-label">创作者</span>
+          <span class="add-label">{{ $t('follow.567cfa35') }}</span>
           <el-input
             v-model="addDlg.creatorUid"
-            :placeholder="addDlg.platform === 'bilibili' ? 'UID 或 space.bilibili.com/{uid} 链接' : '频道 ID（UC…）/ @handle / 频道链接'"
+            :placeholder="addDlg.platform === 'bilibili' ? $t('follow.b04b0677') : $t('follow.15d032ed')"
             clearable
           />
         </div>
         <div class="add-row">
-          <span class="add-label">名称</span>
-          <el-input v-model="addDlg.creatorName" placeholder="可选，便于识别（如「某 UP 主」）" clearable />
+          <span class="add-label">{{ $t('follow.f0cfd997') }}</span>
+          <el-input v-model="addDlg.creatorName" :placeholder="$t('follow.bf9807a0')" clearable />
         </div>
         <div class="add-row">
-          <span class="add-label">回填</span>
+          <span class="add-label">{{ $t('follow.b15cf729') }}</span>
           <el-select v-model="addDlg.backfill" style="width: 180px">
-            <el-option :value="0" label="不回填（只从今往后）" />
-            <el-option :value="10" label="最近 10 条" />
-            <el-option :value="20" label="最近 20 条" />
-            <el-option :value="50" label="最近 50 条" />
+            <el-option :value="0" :label="$t('follow.4580708d')" />
+            <el-option v-for="n in [10, 20, 30, 50]" :key="n" :value="n" :label="$t('follow.d4d6401c', [n])" />
           </el-select>
         </div>
         <div class="add-tip">
-          订阅只探测更新、不会自动建任务；每个视频都要你点「生成」才会处理。
-          <template v-if="addDlg.platform === 'bilibili'">检查 B站 需要登录 Cookie（Cookie 管理里扫码）。</template>
+          {{ $t('follow.396da0fd') }}
+          <template v-if="addDlg.platform === 'bilibili'">{{ $t('follow.77784ad2') }}</template>
         </div>
       </div>
       <template #footer>
-        <el-button @click="addDlg.visible = false">取消</el-button>
-        <el-button type="primary" @click="doAdd">订阅</el-button>
+        <el-button @click="addDlg.visible = false">{{ $t('follow.be329399') }}</el-button>
+        <el-button type="primary" @click="doAdd">{{ $t('follow.2e08f7e3') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 生成前选总结模板（2026-12-08）：设置→常规「生成时选择总结模板」开时才弹 -->
-    <FollowTemplatePickDialog v-model:visible="tplPickVisible" @confirm="onTplPickConfirm" @cancel="pendingGen = null" />
+    <FollowTemplatePickDialog v-model:visible="tplPickVisible" @confirm="onTplPickConfirm" @cancel="onTplPickCancel" />
+
+    <UnsubscribeDialog
+      v-model="unsubVisible"
+      kind="channel"
+      :display-name="unsubTarget?.creatorName || unsubTarget?.creatorUid || ''"
+      :generated-task-count="unsubTarget?.generatedTaskCount || 0"
+      :busy="unsubBusy"
+      @confirm="confirmRemove"
+    />
 
     <ContextMenu
       :visible="blankMenu.visible"
@@ -1223,679 +1082,14 @@ onBeforeUnmount(() => window.removeEventListener('v2n-follow-bg-check', onBgChec
       :items="blankMenuItems"
       @close="blankMenu.visible = false"
     />
+    <ContextMenu
+      :visible="videoMenu.visible"
+      :x="videoMenu.x"
+      :y="videoMenu.y"
+      :items="videoMenuItems"
+      @close="closeVideoMenu"
+    />
   </div>
 </template>
 
-<style scoped>
-.follow-page {
-  min-height: 100vh; /* fallback */
-  min-height: 100dvh; /* 与下方 height 同口径（2026-12-08） */
-  background: var(--v2n-bg, #f5f6f8);
-  display: flex;
-  flex-direction: column;
-}
-/* 2026-12-05-12 用户反馈「滚动条挤到导航栏」：
-   根因=顶栏 sticky 且页面整体滚动，浏览器滚动条从视口最顶端开始，压在顶栏右侧。
-   修法=把滚动交给内部容器（.follow-page 固定高度 + .follow-scroll 自身 overflow-y），
-   这样滚动条只在内容区出现，不覆盖顶栏；并给顶栏留出滚动条宽度的安全边距。 */
-.follow-page {
-  /* ★2026-12-08 用户反馈「手机端订阅页要拖两下才到底」：
-     根因=height:100vh 在手机浏览器上取的是「大视口」高度（含可收起的地址栏/工具栏），
-     而实际可见区是「小视口」——容器比屏幕高出一截，滚动到底时那截藏在地址栏后面，
-     看起来已经到底、其实还没到；再滑一次让地址栏收起、视口变大，才真正触底。
-     这不是「滚动一次」能解决的状态，而是容器高度与可见高度不一致。
-     修法=优先用 dvh（动态视口，随地址栏收展实时更新），100vh 只作旧浏览器兜底。
-     配套 max-height 双保险：部分 Android WebView 对 dvh 支持不完整，钳到 100% 兜住父级高度。 */
-  height: 100vh; /* fallback：无 dvh 的旧浏览器 */
-  height: 100dvh; /* 动态视口：地址栏收展时以实际可见高为准 */
-  overflow: hidden;
-  /* 检查进度气泡的定位参照（气泡悬浮在内容区之上，不参与布局） */
-  position: relative;
-}
-.follow-topbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 20px;
-  background: var(--v2n-panel, #fff);
-  border-bottom: 1px solid var(--v2n-border, #e6e8ee);
-  /* 顶栏不再 sticky：它现在是固定高度的常驻行，滚动只发生在下方 .follow-scroll 内 */
-  flex: none;
-}
-/* 内容滚动区：撑满剩余高度、自身滚动（滚动条只在这里出现，不覆盖顶栏） */
-.follow-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  /* 滚动条与内容留一点呼吸（避免贴住卡片右缘） */
-  scrollbar-gutter: stable;
-}
-.follow-title {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--v2n-text);
-}
-.follow-actions {
-  margin-left: auto;
-  display: flex;
-  gap: 8px;
-}
-/* 粘贴框 */
-.follow-paste-wrap {
-  padding: 14px 20px 0;
-  max-width: 1180px;
-  width: 100%;
-  margin: 0 auto;
-  box-sizing: border-box;
-}
-.follow-paste {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.follow-paste .paste-input {
-  flex: 1;
-  min-width: 0;
-}
-.paste-hint {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--v2n-text-dim, #889);
-  line-height: 1.6;
-}
-/* 板块导航（分段控件，参考 B 站风格） */
-.seg-tabs {
-  display: flex;
-  gap: 4px;
-  margin: 14px auto 0;
-  padding: 4px;
-  max-width: 1180px;
-  width: calc(100% - 40px);
-  box-sizing: border-box;
-  background: rgba(0, 0, 0, 0.045);
-  border-radius: 10px;
-}
-.seg-tab {
-  flex: 1;
-  border: none;
-  background: transparent;
-  border-radius: 8px;
-  padding: 9px 12px;
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--v2n-text-dim, #667);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  transition: background 0.15s, color 0.15s;
-}
-.seg-tab.on {
-  background: var(--v2n-panel, #fff);
-  color: var(--v2n-text);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-}
-.seg-badge {
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: #f56c6c;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.seg-count {
-  font-size: 12px;
-  color: var(--v2n-text-dim, #889);
-  font-weight: 500;
-}
-/* 检查进度气泡（原为页面内的蓝色横幅 .follow-checking：会撑高页面、把内容整体下推，
-   用户反馈「刷新后检查时不用显示这个提示 / 改成悬浮气泡」→ 改为浮层，不参与布局） */
-/* 气泡栈容器（2026-12-06）：固定在左下角。
-   这里用 column-reverse 是「从底部向上生长」——容器锚在 bottom，内容天然贴着底边；
-   配合 .bubble-group 的 column（正向），最终视觉顺序是：
-     · 操作气泡：先 push 的在上、后 push 的在下（新气泡把旧的往上顶）← 用户要求
-     · 检查气泡：在容器 DOM 末尾 + column-reverse → 永远排在最下面 */
-.bubble-stack {
-  position: fixed;
-  left: 24px;
-  bottom: 24px;
-  z-index: 2100;
-  display: flex;
-  flex-direction: column-reverse;
-  align-items: flex-start;
-  gap: 8px;
-  pointer-events: none;
-  max-width: min(420px, calc(100vw - 48px));
-}
-/* 操作气泡组：**正向 column**。
-   上一版这里误写成 column-reverse，与外层再反向一次 → 顺序又正过来（实测先点的跑到了下面）。
-   正向 + 父级 reverse 才是「先出现在上、后出现在下」。 */
-.bubble-group {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-}
-/* transition-group 渲染出的内层容器（气泡列表本体） */
-.bubble-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-items: flex-start;
-}
-.check-bubble {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  max-width: 100%;
-  padding: 9px 14px;
-  border-radius: 999px;
-  background: rgba(32, 36, 44, 0.9);
-  color: #fff;
-  font-size: 13px;
-  line-height: 1.4;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
-  backdrop-filter: blur(6px);
-  pointer-events: none;
-}
-.check-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  /* 气泡宽度有上限（420px），回填文案带创作者名可能较长：
-     允许换行最多 2 行，避免整条被截成省略号看不出结果 */
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  word-break: break-word;
-}
-/* 完成/失败态：换配色区分（进行中=深灰蓝，成功=绿，失败=红） */
-.check-bubble.done {
-  background: rgba(24, 122, 74, 0.94);
-}
-.check-bubble.error {
-  background: rgba(170, 46, 46, 0.94);
-}
-.bubble-ico {
-  font-size: 14px;
-  flex: none;
-}
-.check-spin {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.35);
-  border-top-color: #fff;
-  animation: check-spin 0.8s linear infinite;
-}
-@keyframes check-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-.check-bubble-enter-active,
-.check-bubble-leave-active {
-  transition: opacity 0.2s, transform 0.2s;
-}
-.check-bubble-enter-from,
-.check-bubble-leave-to {
-  opacity: 0;
-  transform: translateY(6px);
-}
-/* 手机端：贴左下、留给右下角 AI 悬浮按钮空间（避免重叠） */
-@media (max-width: 768px) {
-  .bubble-stack {
-    left: 12px;
-    bottom: 16px;
-    max-width: calc(100vw - 96px);
-  }
-}
-.follow-body {
-  flex: 1;
-  padding: 16px 20px 40px;
-  max-width: 1180px;
-  width: 100%;
-  margin: 0 auto;
-  box-sizing: border-box;
-}
-.follow-section {
-  margin-bottom: 22px;
-}
-.follow-sec-head {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-  margin-bottom: 10px;
-}
-.follow-sec-head.clickable {
-  cursor: pointer;
-}
-.follow-sec-title {
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--v2n-text);
-}
-.follow-sec-hint {
-  font-size: 12px;
-  color: var(--v2n-text-dim, #889);
-}
-.follow-empty {
-  padding: 22px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--v2n-text-dim, #889);
-  background: var(--v2n-panel, #fff);
-  border: 1px dashed var(--v2n-border, #dfe3ea);
-  border-radius: 10px;
-}
-.follow-empty.sm {
-  padding: 12px;
-  font-size: 12px;
-}
-/* 动态：视频行 */
-.follow-videos {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.follow-video {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  background: var(--v2n-panel, #fff);
-  border: 1px solid var(--v2n-border, #e6e8ee);
-  border-radius: 10px;
-}
-.follow-video.done {
-  opacity: 0.72;
-}
-.fv-cover {
-  width: 96px;
-  height: 54px;
-  flex: none;
-  border-radius: 6px;
-  overflow: hidden;
-  background: #000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #7b8394;
-}
-.fv-cover.sm {
-  width: 72px;
-  height: 41px;
-}
-.fv-cover img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.fv-main {
-  flex: 1;
-  min-width: 0;
-}
-.fv-title {
-  font-size: 13px;
-  color: var(--v2n-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-/* 标题即原视频外链（2026-12-06 用户需求）：
-   display:block 让单行省略号在 <a> 上也生效（<a> 默认 inline，text-overflow 无效）；
-   颜色继承正文色、仅 hover 变主色 + 下划线，避免整行标题变成刺眼的蓝色链接；
-   未访问/已访问同色（visited 会覆盖 color，需显式声明）。 */
-.fv-title-link {
-  display: block;
-  text-decoration: none;
-  cursor: pointer;
-  transition: color 0.15s;
-}
-.fv-title-link:link,
-.fv-title-link:visited {
-  color: var(--v2n-text);
-}
-.fv-title-link:hover {
-  color: var(--v2n-accent, #3b82f6);
-  text-decoration: underline;
-}
-.fv-meta {
-  margin-top: 3px;
-  font-size: 12px;
-  color: var(--v2n-text-dim, #889);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.fv-ok {
-  color: #67c23a;
-}
-/* 「已忽略」列表底部的收起提示（2026-12-06）：窗口外记录仍在库里用于去重，只是不展示 */
-.follow-more-hint {
-  padding: 6px 2px 2px;
-  font-size: 12px;
-  color: var(--v2n-text-dim, #889);
-  text-align: center;
-}
-.fv-actions {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-/* 频道：卡片网格（参考 B 站订阅页：头像 + 名称 + 操作） */
-.chan-hint {
-  font-size: 12px;
-  color: var(--v2n-text-dim, #889);
-  margin-bottom: 12px;
-}
-.chan-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
-  gap: 12px;
-}
-.chan-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 16px 10px 10px;
-  background: var(--v2n-panel, #fff);
-  border: 1px solid var(--v2n-border, #e6e8ee);
-  border-radius: 12px;
-  cursor: grab;
-  transition: box-shadow 0.15s, border-color 0.15s, opacity 0.15s;
-}
-.chan-card:hover {
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.07);
-}
-.chan-card.dragging {
-  opacity: 0.5;
-}
-.chan-card.drop-target {
-  border-color: var(--v2n-accent, #3b82f6);
-  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
-}
-.chan-pin {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 22px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #c8ccd6;
-  cursor: pointer;
-  border-radius: 6px;
-}
-.chan-pin:hover {
-  background: rgba(0, 0, 0, 0.06);
-  color: #f7ba2a;
-}
-.chan-pin.on {
-  color: #f7ba2a;
-}
-.chan-avatar {
-  position: relative;
-  width: 64px;
-  height: 64px;
-  border-radius: 50%;
-  /* 2026-12-05-15 用户反馈：新视频数角标被圆形头像框裁掉一半（两位数看不全）。
-     根因=这里原本 overflow:hidden 把自己溢出的子元素（.chan-badge）一并裁掉；
-     改为不裁切、由 img 自带圆角，角标就能完整地压在头像框边缘上。 */
-  background: var(--v2n-accent, #3b82f6);
-  color: #fff;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 24px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: transform 0.12s;
-}
-.chan-avatar:hover {
-  transform: scale(1.05);
-}
-.chan-avatar img {
-  width: 100%;
-  height: 100%;
-  border-radius: 50%;
-  object-fit: cover;
-  display: block;
-}
-.chan-badge {
-  position: absolute;
-  /* 压在头像圆框的右下边缘（-3px 超出圆框，圆框已不裁切，数字完整可见） */
-  right: -3px;
-  bottom: -3px;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 4px;
-  border-radius: 9px;
-  background: #f56c6c;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: 2px solid var(--v2n-panel, #fff);
-  box-sizing: content-box;
-  pointer-events: none;
-}
-.chan-name {
-  margin-top: 8px;
-  max-width: 100%;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--v2n-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  text-align: center;
-}
-/* 创作者名称条（2026-12-06）：可点击跳该平台频道主页。
-   用虚线下划线做「可点」提示，hover 变主色；display:block 让它独占一行、点击区域等于文字宽度。 */
-.chan-name-link {
-  display: block;
-  text-decoration: none;
-  color: inherit;
-  cursor: pointer;
-  border-bottom: 1px dashed transparent;
-}
-.chan-name-link:hover {
-  color: var(--v2n-accent, #3b82f6);
-  border-bottom-color: currentColor;
-}
-.chan-meta {
-  margin-top: 2px;
-  font-size: 11px;
-  color: var(--v2n-text-dim, #889);
-}
-.chan-actions {
-  margin-top: 8px;
-  display: flex;
-  align-items: center;
-  gap: 0;
-}
-/* 错误行（2026-12-06）：原来整行单行省略，文案被截成「ER...」且无法操作；
-   改为 flex：文本可省略 + 右侧「重试」按钮固定不被挤走。 */
-.chan-err {
-  margin-top: 4px;
-  font-size: 11px;
-  color: #f56c6c;
-  max-width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-}
-.chan-err-text {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.chan-err-retry {
-  flex: 0 0 auto;
-  border: 1px solid currentColor;
-  background: transparent;
-  color: #f56c6c;
-  border-radius: 999px;
-  padding: 0 8px;
-  font-size: 11px;
-  line-height: 1.6;
-  cursor: pointer;
-}
-.chan-err-retry:hover:not(:disabled) {
-  background: #f56c6c;
-  color: #fff;
-}
-.chan-err-retry:disabled {
-  opacity: 0.6;
-  cursor: default;
-}
-/* 编辑订阅弹窗 */
-.edit-fixed {
-  font-size: 13px;
-  color: var(--v2n-text-dim, #667);
-}
-.edit-preview {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  background: rgba(0, 0, 0, 0.03);
-  border-radius: 10px;
-}
-.chan-avatar.sm {
-  width: 48px;
-  height: 48px;
-  font-size: 18px;
-  cursor: default;
-}
-.chan-avatar.sm:hover {
-  transform: none;
-}
-.edit-preview-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--v2n-text);
-}
-.edit-preview-hint {
-  font-size: 11px;
-  color: var(--v2n-text-dim, #889);
-}
-/* 弹窗 */
-.add-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.add-row {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.add-label {
-  width: 56px;
-  flex: none;
-  font-size: 13px;
-  color: var(--v2n-text-dim, #667);
-}
-.add-tip {
-  font-size: 12px;
-  line-height: 1.6;
-  color: var(--v2n-text-dim, #889);
-}
-
-/* 手机端 */
-@media (max-width: 768px) {
-  /* 2026-12-06 用户反馈「检查更新没有与工作台、订阅文字在同一行」：
-     原写法 flex-wrap:wrap + .follow-actions{width:100%} 等于强制按钮独占第二行
-     （顶栏实测 89px 高、按钮 top 48 而「工作台」top 8）。
-     竖屏 360/390/412 下「工作台 + 订阅 + 检查更新」横向完全放得下（实测总宽约 300px），
-     故恢复单行：不换行、按钮靠右、空间不足时让「订阅」标题先收缩省略而不是折行。 */
-  .follow-topbar {
-    padding: 8px 12px;
-    gap: 8px;
-    flex-wrap: nowrap;
-    min-width: 0;
-  }
-  /* 标题可收缩（极窄屏才触发省略），保证按钮永远留在同一行 */
-  .follow-title {
-    min-width: 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .follow-actions {
-    margin-left: auto;
-    width: auto;
-    flex: none;
-    justify-content: flex-end;
-  }
-  /* 按钮内边距收紧一档，为 320px 级窄屏留余量 */
-  .follow-actions .el-button {
-    padding-left: 10px;
-    padding-right: 10px;
-  }
-  .follow-paste-wrap {
-    padding: 10px 12px 0;
-  }
-  /* 2026-12-06 用户反馈：竖屏下「识别并订阅」被挤到第二行。
-     原写法 flex-wrap:wrap + 输入框 flex:1 1 100% = 强制按钮换行；
-     改为单行：输入框弹性占满剩余宽度、按钮不收缩，并收紧间距/内边距给窄屏留余量。 */
-  .follow-paste {
-    flex-wrap: nowrap;
-    gap: 6px;
-  }
-  .follow-paste .paste-input {
-    flex: 1 1 auto;
-    min-width: 0;
-  }
-  .follow-paste .el-button {
-    flex: 0 0 auto;
-    padding-left: 10px;
-    padding-right: 10px;
-  }
-  .seg-tabs {
-    width: calc(100% - 24px);
-  }
-  .follow-body {
-    padding: 12px 10px 32px;
-  }
-  .follow-video {
-    flex-wrap: wrap;
-    padding: 9px 10px;
-  }
-  .fv-cover {
-    width: 76px;
-    height: 43px;
-  }
-  .fv-actions {
-    width: 100%;
-    justify-content: flex-end;
-    flex-wrap: wrap;
-  }
-  .chan-grid {
-    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
-    gap: 10px;
-  }
-  .chan-avatar {
-    width: 54px;
-    height: 54px;
-    font-size: 20px;
-  }
-}
-</style>
+<style scoped src="./following.css"></style>

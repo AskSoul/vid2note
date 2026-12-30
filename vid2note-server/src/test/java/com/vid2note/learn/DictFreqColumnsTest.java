@@ -56,14 +56,14 @@ class DictFreqColumnsTest {
     @Test
     void 列补齐后回填生效() throws Exception {
         try (Connection conn = newLegacyDb()) {
-            DictLibraryService.ensureFreqColumns(conn);
+            DictSqliteSupport.ensureFreqColumns(conn);
             Path csv = writeCsv("""
                     word,phonetic,translation,exchange,bnc,frq,tag
                     scroll,xxxx,xxxx,xxxx,3000,2500,gk cet4
                     ubiquitous,xxxx,xxxx,xxxx,,45000,,
                     apple,xxxx,xxxx,xxxx,800,,zk
                     """);
-            long n = DictLibraryService.backfillFreqFromCsv(conn, csv);
+            long n = DictSqliteSupport.backfillFreqFromCsv(conn, csv);
             assertEquals(3, n);
             try (Statement st = conn.createStatement();
                  ResultSet rs = st.executeQuery("SELECT bnc, frq, tags FROM entries WHERE word='scroll'")) {
@@ -87,13 +87,13 @@ class DictFreqColumnsTest {
     @Test
     void 回填幂等重跑() throws Exception {
         try (Connection conn = newLegacyDb()) {
-            DictLibraryService.ensureFreqColumns(conn);
+            DictSqliteSupport.ensureFreqColumns(conn);
             Path csv = writeCsv("""
                     word,bnc,frq,tag
                     apple,800,,zk
                     """);
-            long first = DictLibraryService.backfillFreqFromCsv(conn, csv);
-            long second = DictLibraryService.backfillFreqFromCsv(conn, csv);
+            long first = DictSqliteSupport.backfillFreqFromCsv(conn, csv);
+            long second = DictSqliteSupport.backfillFreqFromCsv(conn, csv);
             assertEquals(first, second);
             try (Statement st = conn.createStatement();
                  ResultSet rs = st.executeQuery("SELECT COUNT(*) FROM entries")) {
@@ -106,8 +106,8 @@ class DictFreqColumnsTest {
     @Test
     void 列补齐幂等且不动旧数据() throws Exception {
         try (Connection conn = newLegacyDb()) {
-            DictLibraryService.ensureFreqColumns(conn);
-            DictLibraryService.ensureFreqColumns(conn); // 二次调用无异常
+            DictSqliteSupport.ensureFreqColumns(conn);
+            DictSqliteSupport.ensureFreqColumns(conn); // 二次调用无异常
             try (Statement st = conn.createStatement();
                  ResultSet rs = st.executeQuery("SELECT translation FROM entries WHERE word='apple'")) {
                 rs.next();
@@ -129,12 +129,12 @@ class DictFreqColumnsTest {
     @Test
     void 畸形频率值按缺失处理() throws Exception {
         try (Connection conn = newLegacyDb()) {
-            DictLibraryService.ensureFreqColumns(conn);
+            DictSqliteSupport.ensureFreqColumns(conn);
             Path csv = writeCsv("""
                     word,bnc,frq,tag
                     scroll,abc,-5,
                     """);
-            DictLibraryService.backfillFreqFromCsv(conn, csv);
+            DictSqliteSupport.backfillFreqFromCsv(conn, csv);
             try (Statement st = conn.createStatement();
                  ResultSet rs = st.executeQuery("SELECT bnc, frq, tags FROM entries WHERE word='scroll'")) {
                 assertTrue(rs.next());

@@ -165,7 +165,7 @@ public class CreatorListProbe {
                                         java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
                                 pub = d.atStartOfDay(java.time.ZoneId.systemDefault())
                                         .toEpochSecond();
-                            } catch (Exception ignored) {
+                            } catch (Exception ignored) { /* 发布时间解析失败保持默认值 */
                             }
                         }
                     }
@@ -191,6 +191,139 @@ public class CreatorListProbe {
         } catch (Exception ex) {
             throw new BizException("创作者视频列表解析失败");
         }
+    }
+
+    /** 播放列表条目（2026-12-26 合集订阅）：entryIndex 为播放列表自然顺序（0-based）。 */
+    public record PlaylistEntry(String videoId, String url, String title, Long duration, Long publishEpoch,
+                                String cover) {
+    }
+
+    /** 播放列表元信息 */
+    public record PlaylistInfo(String title, String ownerUid, String ownerName, String cover, Integer total) {
+    }
+
+    public record PlaylistPage(PlaylistInfo info, List<PlaylistEntry> entries) {
+    }
+
+    /** 拉取 YouTube 播放列表（flat，不下载，按播放列表自然顺序，最多 limit 条）。 */
+    public PlaylistPage probePlaylist(String listUrl, int limit, YtDlpClient.CookieSpec cookie, String proxy) {
+        List<String> cmd = new ArrayList<>();
+        cmd.add(cmdBinary());
+        cmd.add("--flat-playlist");
+        cmd.add("-J");
+        cmd.add("--playlist-end");
+        cmd.add(String.valueOf(Math.max(1, limit)));
+        if (cookie != null && cookie.netscapeFile() != null) {
+            cmd.add("--cookies");
+            cmd.add(cookie.netscapeFile().toString());
+        }
+        if (proxy != null && !proxy.isBlank()) {
+            cmd.add("--proxy");
+            cmd.add(proxy.trim());
+        }
+        cmd.add("--no-warnings");
+        cmd.add(listUrl);
+        StringBuilder out = new StringBuilder();
+        StringBuilder err = new StringBuilder();
+        int code = exec(cmd, out, err);
+        if (code != 0) {
+            throw new BizException(playlistFailMessage(err.toString()));
+        }
+        try {
+            JsonNode root = om.readTree(out.toString());
+            return parsePlaylistPage(root);
+        } catch (Exception ex) {
+            throw new BizException("播放列表解析失败");
+        }
+    }
+
+    private String playlistFailMessage(String e) {
+        String low = e == null ? "" : e.toLowerCase();
+        if (low.contains("412") || low.contains("request is blocked")) {
+            return "B站风控拦截（412），请稍后再试或在 Cookie 管理里重新扫码登录";
+        }
+        if (low.contains("352")) return "B站风控拦截（352），请稍后再试";
+        if (low.contains("sign in") || low.contains("login")) {
+            return "需要登录 Cookie，请到 Cookie 管理里扫码登录后重试";
+        }
+        if (low.contains("proxy") || low.contains("tunnel connection failed")
+                || low.contains("connection refused") || low.contains("failed to connect")) {
+            return "网络代理不可用（YouTube 需代理），请确认代理已开启后重试";
+        }
+        if (low.contains("timed out") || low.contains("timeout")) return "请求超时，请稍后重试";
+        return "获取播放列表失败：" + firstLine(e);
+    }
+
+    private PlaylistPage parsePlaylistPage(JsonNode root) {
+        List<PlaylistEntry> entries = new ArrayList<>();
+        JsonNode arr = root.path("entries");
+        if (arr.isArray()) {
+            for (JsonNode en : arr) {
+                PlaylistEntry entry = parsePlaylistEntry(en);
+                if (entry != null) entries.add(entry);
+            }
+        }
+        String name = root.path("title").asText(null);
+        String ownerName = firstNonBlank(root.path("channel").asText(null),
+                root.path("uploader").asText(null), root.path("creator").asText(null));
+        String ownerUid = firstNonBlank(root.path("channel_id").asText(null),
+                root.path("uploader_id").asText(null));
+        String cover = firstNonBlank(root.path("thumbnail").asText(null),
+                bestThumb(root.path("thumbnails")));
+        if (cover == null && !entries.isEmpty()) cover = entries.get(0).cover();
+        int total = root.path("playlist_count").asInt(0);
+        if (total <= 0) total = entries.size();
+        PlaylistInfo info = new PlaylistInfo(name, ownerUid, ownerName, cover, total);
+        return new PlaylistPage(info, entries);
+    }
+
+    private PlaylistEntry parsePlaylistEntry(JsonNode en) {
+        String id = en.path("id").asText(null);
+        if (id == null || id.isBlank()) return null;
+        String title = en.path("title").asText(null);
+        if ("[Private video]".equals(title) || "[Deleted video]".equals(title)) return null;
+        String url = firstNonBlank(en.path("url").asText(null), videoUrl(Platforms.YOUTUBE, id));
+        Long duration = null;
+        JsonNode dj = en.path("duration");
+        if (dj.isNumber() && dj.asLong() > 0) duration = dj.asLong();
+        Long publishEpoch = parsePlaylistEpoch(en);
+        String cover = bestThumb(en.path("thumbnails"));
+        return new PlaylistEntry(id, url, title, duration, publishEpoch, cover);
+    }
+
+    private Long parsePlaylistEpoch(JsonNode en) {
+        JsonNode ts = en.path("timestamp");
+        if (ts.isNumber() && ts.asLong() > 0) return ts.asLong();
+        JsonNode rt = en.path("release_timestamp");
+        if (rt.isNumber() && rt.asLong() > 0) return rt.asLong();
+        String ud = en.path("upload_date").asText(null);
+        if (ud == null || ud.length() != 8) return null;
+        try {
+            return java.time.LocalDate.parse(ud, java.time.format.DateTimeFormatter.BASIC_ISO_DATE)
+                    .atStartOfDay(java.time.ZoneId.systemDefault()).toEpochSecond();
+        } catch (Exception ignored) { log.debug("解析发布日期失败: {}", ignored.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private String bestThumb(JsonNode thumbs) {
+        if (thumbs == null || !thumbs.isArray() || thumbs.size() == 0) return null;
+        String best = null;
+        int bestArea = 0;
+        for (JsonNode th : thumbs) {
+            String url = th.path("url").asText(null);
+            if (url == null || url.isBlank()) continue;
+            int area = th.path("width").asInt(0) * th.path("height").asInt(0);
+            if (area >= bestArea) { best = url; bestArea = area; }
+        }
+        return best;
+    }
+
+    private static String firstNonBlank(String... vals) {
+        for (String v : vals) {
+            if (v != null && !v.isBlank()) return v;
+        }
+        return null;
     }
 
     /** 频道/创作者元信息（#47 2026-12-05-6：粘贴主页链接时补全名称）。
@@ -260,7 +393,7 @@ public class CreatorListProbe {
             }
             if (name == null && id == null) return null;
             return new CreatorInfo(name, id != null ? id : creatorUid, avatar);
-        } catch (Exception e) {
+        } catch (Exception e) { log.debug("解析创作者信息失败: {}", e.getClass().getSimpleName());
             return null;
         }
     }

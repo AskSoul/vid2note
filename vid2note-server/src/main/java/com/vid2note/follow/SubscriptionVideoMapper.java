@@ -37,20 +37,36 @@ public interface SubscriptionVideoMapper extends BaseMapper<SubscriptionVideo> {
      *  时间阈值由 Java 传入（cutoff = now - skipDays 天），MySQL / SQLite 共用。
      */
     default List<SubscriptionVideo> listForInbox(long userId, int limit, int skipDays, boolean includeQueued) {
-        return listForInboxAt(userId, limit, LocalDateTime.now().minusDays(skipDays), includeQueued);
+        return listForInbox(userId, limit, skipDays, includeQueued, false);
     }
 
+    default List<SubscriptionVideo> listForInbox(long userId, int limit, int skipDays, boolean includeQueued,
+                                                 boolean includeCollectionVideos) {
+        return listForInboxAt(userId, limit, LocalDateTime.now().minusDays(skipDays), includeQueued,
+                includeCollectionVideos);
+    }
+
+    /** includeCollectionVideos=false（默认）：订阅的合集条目仍未读（同平台同用户 collection_video 且 state='new' AND viewed_at IS NULL）时
+     *  该视频不在创作者侧动态显示（#108：合集已查看/已忽略/已排队后不再隐藏，避免未读孤儿） */
     @Select("<script>SELECT v.* FROM subscription_video v "
             + "JOIN creator_subscription s ON s.id = v.subscription_id "
             + "WHERE s.user_id = #{userId} AND ("
             + "  v.state = 'new' "
             + "  OR (v.state = 'skipped' AND v.created_at &gt;= #{cutoff})"
             + "  <if test='includeQueued'> OR v.state = 'queued' </if>"
-            + ") ORDER BY v.created_at DESC, v.id DESC LIMIT #{limit}</script>")
+            + ") "
+            + "<if test='!includeCollectionVideos'>"
+            + "AND NOT EXISTS (SELECT 1 FROM collection_video cv "
+            + "JOIN collection_subscription cs ON cs.id = cv.collection_subscription_id "
+            + "WHERE cs.user_id = s.user_id AND cs.platform = s.platform AND cv.video_id = v.video_id "
+            + "AND cv.state = 'new' AND cv.viewed_at IS NULL) "
+            + "</if>"
+            + "ORDER BY v.created_at DESC, v.id DESC LIMIT #{limit}</script>")
     List<SubscriptionVideo> listForInboxAt(@Param("userId") long userId,
                                            @Param("limit") int limit,
                                            @Param("cutoff") LocalDateTime cutoff,
-                                           @Param("includeQueued") boolean includeQueued);
+                                           @Param("includeQueued") boolean includeQueued,
+                                           @Param("includeCollectionVideos") boolean includeCollectionVideos);
 
     /** 某用户「已忽略」的总条数（2026-12-06）：用于在只显示最近 N 天时提示「更早的 M 条已收起」 */
     @Select("SELECT COUNT(*) FROM subscription_video v "
@@ -63,14 +79,38 @@ public interface SubscriptionVideoMapper extends BaseMapper<SubscriptionVideo> {
      *  普通 @Select 字符串里的 `&lt;` 不一定被转义成 `<`（实测这段返回 0），
      *  换成把比较方向翻过来、只用 `>`，彻底避开注释里的尖括号转义坑。 */
     default long countSkippedOlderThan(long userId, int skipDays) {
-        return countSkippedOlderThanAt(userId, LocalDateTime.now().minusDays(skipDays));
+        return countSkippedOlderThan(userId, skipDays, false);
     }
 
-    @Select("SELECT COUNT(*) FROM subscription_video v "
+    default long countSkippedOlderThan(long userId, int skipDays, boolean includeCollectionVideos) {
+        return countSkippedOlderThanAt(userId, LocalDateTime.now().minusDays(skipDays), includeCollectionVideos);
+    }
+
+    @Select("<script>SELECT COUNT(*) FROM subscription_video v "
             + "JOIN creator_subscription s ON s.id = v.subscription_id "
             + "WHERE s.user_id = #{userId} AND v.state = 'skipped' "
-            + "AND #{cutoff} > v.created_at")
-    long countSkippedOlderThanAt(@Param("userId") long userId, @Param("cutoff") LocalDateTime cutoff);
+            + "AND #{cutoff} > v.created_at "
+            + "<if test='!includeCollectionVideos'>"
+            + "AND NOT EXISTS (SELECT 1 FROM collection_video cv "
+            + "JOIN collection_subscription cs ON cs.id = cv.collection_subscription_id "
+            + "WHERE cs.user_id = s.user_id AND cs.platform = s.platform AND cv.video_id = v.video_id "
+            + "AND cv.state = 'new' AND cv.viewed_at IS NULL) "
+            + "</if></script>")
+    long countSkippedOlderThanAt(@Param("userId") long userId, @Param("cutoff") LocalDateTime cutoff,
+                                 @Param("includeCollectionVideos") boolean includeCollectionVideos);
+
+    /** 某创作者订阅下未读新视频数（可按合集视频去重过滤；listSubs 的 newCount 用） */
+    @Select("<script>SELECT COUNT(1) FROM subscription_video v "
+            + "JOIN creator_subscription s ON s.id = v.subscription_id "
+            + "WHERE v.subscription_id = #{subId} AND v.state = 'new' AND v.viewed_at IS NULL "
+            + "<if test='!includeCollectionVideos'>"
+            + "AND NOT EXISTS (SELECT 1 FROM collection_video cv "
+            + "JOIN collection_subscription cs ON cs.id = cv.collection_subscription_id "
+            + "WHERE cs.user_id = s.user_id AND cs.platform = s.platform AND cv.video_id = v.video_id "
+            + "AND cv.state = 'new' AND cv.viewed_at IS NULL) "
+            + "</if></script>")
+    int countNewForSub(@Param("subId") long subId,
+                       @Param("includeCollectionVideos") boolean includeCollectionVideos);
 
     /** 某订阅的回填历史（频道页展示用，2026-12-05-13）：state=backlog */
     @Select("SELECT * FROM subscription_video WHERE subscription_id = #{subId} AND state = 'backlog' "
@@ -142,7 +182,7 @@ public interface SubscriptionVideoMapper extends BaseMapper<SubscriptionVideo> {
         return promoteToBacklogAt(subId, videoId, LocalDateTime.now());
     }
 
-    @Update("UPDATE subscription_video SET state = 'backlog', updated_at = #{now} "
+    @Update("UPDATE subscription_video SET state = 'backlog', viewed_at = NULL, updated_at = #{now} "
             + "WHERE subscription_id = #{subId} AND video_id = #{videoId} AND state = 'baseline'")
     int promoteToBacklogAt(@Param("subId") long subId, @Param("videoId") String videoId,
                            @Param("now") LocalDateTime now);
@@ -160,8 +200,30 @@ public interface SubscriptionVideoMapper extends BaseMapper<SubscriptionVideo> {
         return markStateAt(id, state, LocalDateTime.now());
     }
 
-    @Update("UPDATE subscription_video SET state = #{state}, updated_at = #{now} WHERE id = #{id}")
+    @Update("UPDATE subscription_video SET state = #{state}, viewed_at = NULL, updated_at = #{now} WHERE id = #{id}")
     int markStateAt(@Param("id") long id, @Param("state") String state, @Param("now") LocalDateTime now);
+
+    /** 设为已查看（仅 state=new 且未读时生效；已查看幂等返回 0，不报错）。 */
+    @Update("UPDATE subscription_video SET viewed_at = #{now}, updated_at = #{now} "
+            + "WHERE id = #{id} AND state = 'new' AND viewed_at IS NULL")
+    int markViewed(@Param("id") long id, @Param("now") LocalDateTime now);
+
+    /**
+     * 批量标记当前用户未读 new 为已查看；ids=null 表示全部。
+     * 归属过滤走子查询，禁止 UPDATE JOIN（SQLite 兼容）；userId 由服务层取登录用户。
+     */
+    default int markViewedForUser(long userId, java.util.List<Long> ids, LocalDateTime now) {
+        return markViewedForUserAt(userId, ids, now);
+    }
+
+    @Update("<script>UPDATE subscription_video SET viewed_at = #{now}, updated_at = #{now} "
+            + "WHERE state = 'new' AND viewed_at IS NULL "
+            + "AND subscription_id IN (SELECT id FROM creator_subscription WHERE user_id = #{userId}) "
+            + "<if test='ids != null'> AND id IN "
+            + "<foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach>"
+            + "</if></script>")
+    int markViewedForUserAt(@Param("userId") long userId, @Param("ids") java.util.List<Long> ids,
+                            @Param("now") LocalDateTime now);
 
     /** 该订阅下「已处理」的条目（skipped/queued），用于检查时校验平台侧是否已被删除（2026-12-06）。
      *  只取这两类：new 还在收件箱顶部（用户能看见且很快会处理）、backlog/baseline 不属于「已处理」。 */

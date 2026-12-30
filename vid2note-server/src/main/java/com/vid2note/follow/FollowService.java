@@ -2,23 +2,21 @@ package com.vid2note.follow;
 
 import com.baomidou.mybatisplus.core.toolkit.Wrappers;
 import com.vid2note.auth.LoginUser;
-import com.vid2note.common.crypto.SecretCrypto;
 import com.vid2note.common.exception.BizException;
 import com.vid2note.common.util.Platforms;
 import com.vid2note.pipeline.BilibiliClient;
 import com.vid2note.pipeline.YtDlpClient;
 import com.vid2note.task.TaskService;
 import com.vid2note.task.VideoTask;
-import com.vid2note.user.UserSetting;
-import com.vid2note.user.UserSettingMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
-import java.nio.file.Path;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -49,34 +47,21 @@ public class FollowService {
     private static final int BACKOFF_MIN = 30;
     /** 单次进页最多检查多少个订阅（串行，避免一次性打爆风控） */
     private static final int MAX_CHECK_PER_PAGE = 10;
-    /** 已处理条目的**平台侧存在性探测**节流（2026-12-11 检查提速）：
-     *  原来每 10 分钟一轮检查都会对全部 skipped/queued 条目逐条打平台接口，
-     *  实测已处理 60 条的订阅单次检查要几十秒（进页检查耗时的绝大部分都在这里）。
-     *  现在 6 小时内最多探测一轮；「任务已被删除」的本地判定不受节流影响（每次检查都做）。 */
+    /** 平台侧存在性探测节流 6h（任务已删除的本地判定不受节流影响，每次检查都做） */
     private static final int PRUNE_INTERVAL_HOURS = 6;
     /** 单轮平台侧存在性探测的上限（防一次检查被几百条历史拖死；超出的下一轮再查） */
     private static final int PRUNE_PLATFORM_MAX = 30;
     /** 批量检查时相邻检查请求的间隔（沿用原前端 1.5s 收紧到 1s，防 B站 风控） */
     private static final long CHECK_SPACE_MS = 1_000L;
-    /** 日常检查只看最近这么多条（判断有无新增足够）。
-     *  ★2026-12-06：这个值同时被「基线」使用 —— 订阅时把最近这么多条静默记为 known，
-     *  所以**回填扫的深度必须超过它**，否则回填永远只在基线范围内打转，added 恒为 0
-     *  （用户看到的就是「回填没反应」）。见 backfillRecent 的 scan 计算。 */
+    /** 日常检查/基线窗口（回填扫描深度必须超过它，见 backfillRecent 的 scan 计算） */
     private static final int CHECK_WINDOW = 20;
-    /** 回填扫描深度（2026-12-06）：为了摸到基线之外的历史，一次扫这么多条。
-     *  yt-dlp 的 B站 space 列表实测可返回 500~867+ 条，取 200 兼顾「够深」与「不慢」。 */
+    /** 回填扫描深度：B站 space 实测可返回 500~867+ 条，取 200 兼顾够深与不慢 */
     private static final int BACKFILL_SCAN = 200;
-    /** 回填扫描深度上限（2026-12-15）：渐进回填时扫描深度随已收录数量增长，
-     *  保证用户多点几次能继续往更早的历史推进；封顶 500 收敛单次 yt-dlp 请求耗时
-     *  （列表超时 30s；B站实测请求 500 可正常返回）。 */
+    /** 回填扫描深度上限（渐进回填随已收录数增长，封顶 500 收敛单次 yt-dlp 耗时） */
     private static final int BACKFILL_SCAN_MAX = 500;
     /** 用户可选的单次回填上限（与 backfillForUser 的 clamp 一致） */
     private static final int BACKFILL_MAX = 50;
-    /**
-     * 「已忽略」列表的展示窗口天数（2026-12-06 用户反馈：已忽略会随使用无限增长）。
-     * ★记录**不删**——subscription_video 同时承担去重职责（doCheck 用 listKnownVideoIds 判「见过没」），
-     * 删了会让用户刚忽略的视频下次检查又变成「新视频」弹出来。只收敛展示窗口。
-     */
+    /** 「已忽略」展示窗口 30 天；记录不删（subscription_video 同时承担去重职责） */
     private static final int SKIP_VISIBLE_DAYS = 30;
     /** #86 YouTube 标题后台校正（2026-12-13）：一轮里每批取多少条，取完一批再取下一批，直到没有待校正的 */
     private static final int TITLE_FIX_BATCH = 6;
@@ -85,13 +70,14 @@ public class FollowService {
     private static final int TITLE_FIX_COOLDOWN_MIN = 10;
     /** 校正失败的条目隔多久再轮到它（分钟）：已删除 / 私有的视频每次都失败，不让它每次进页都白打一次视频页 */
     private static final int TITLE_FIX_RETRY_MIN = 30;
-
     private final CreatorSubscriptionMapper subMapper;
     private final SubscriptionVideoMapper videoMapper;
     private final CreatorListProbe listProbe;
-    private final UserSettingMapper settingMapper;
-    private final SecretCrypto crypto;
+    private final FollowPlatformSupport platformSupport;
     private final TaskService taskService;
+    private final FollowTaskService followTaskService;
+    /** 编程式事务模板：仅包裹数据库写入；yt-dlp/HTTP 探测与 Thread.sleep 必须留在事务外 */
+    private final TransactionTemplate txTemplate;
     /** 视频→创作者反查（2026-12-05-5）：B站走官方 view 接口取 owner.mid，YouTube 走 yt-dlp -J */
     private final BilibiliClient bilibiliClient;
     /** 订阅后异步回填（2026-12-06）：回填要扫 200 条列表 + 逐条补详情（B站 每条间隔 120ms），
@@ -100,10 +86,7 @@ public class FollowService {
      *  单线程串行：避免并发回填撞 B站 风控（与检查/回填的手动操作共用同一限制口径）。 */
     private final java.util.concurrent.ExecutorService backfillWorker =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "follow-backfill");
-                t.setDaemon(true);
-                return t;
-            });
+                Thread t = new Thread(r, "follow-backfill"); t.setDaemon(true); return t; });
     private final YtDlpClient ytDlpClient;
     /** 单次批量检查中正在检查的订阅 id（防止同一订阅被并发触发两次：前端连点/两端同时进页） */
     private final java.util.Set<Long> checkingInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet();
@@ -111,10 +94,7 @@ public class FollowService {
      *  串行会把整批拖到几十秒；B站 仍保持串行+间隔（风控敏感），YouTube 用 2 路并行。 */
     private final java.util.concurrent.ExecutorService checkWorker =
             java.util.concurrent.Executors.newFixedThreadPool(2, r -> {
-                Thread t = new Thread(r, "follow-check");
-                t.setDaemon(true);
-                return t;
-            });
+                Thread t = new Thread(r, "follow-check"); t.setDaemon(true); return t; });
     /** #86 YouTube 标题后台校正（2026-12-13）：视频页探测走代理单条十几秒、还可能被风控拦。
      *  原先放在检查请求里同步做——两条新视频补详情被风控拦掉后就再没重试，动态里一直是黑块封面、
      *  无时长无时间，长标题 / 英文版标题也从不更新。改为：检查 / 回填只落列表自带的数据立刻返回，
@@ -122,82 +102,54 @@ public class FollowService {
      *  触发点：检查 / 回填写入条目后、读动态收件箱 / 频道回填列表时（= 失败后下次进页自动重试）。 */
     private final java.util.concurrent.ExecutorService titleFixWorker =
             java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "follow-title-fix");
-                t.setDaemon(true);
-                return t;
-            });
+                Thread t = new Thread(r, "follow-title-fix"); t.setDaemon(true); return t; });
     /** 正在跑后台校正的用户（同一用户同时只跑一轮） */
     private final java.util.Set<Long> titleFixInFlight = java.util.concurrent.ConcurrentHashMap.newKeySet();
     /** 上一轮因连续失败结束的用户 → 冷却截止时间：期间进页不再触发（代理没开时每次进页都白试一遍） */
     private final java.util.Map<Long, LocalDateTime> titleFixCooldown = new java.util.concurrent.ConcurrentHashMap<>();
 
-    @Value("${VIDNOTE_YTDLP_PROXY:${vid2note.ytdlp-proxy:}}")
+    @Value("${VID2NOTE_YTDLP_PROXY:${vid2note.ytdlp-proxy:}}")
     private String ytdlpProxy;
 
     public FollowService(CreatorSubscriptionMapper subMapper, SubscriptionVideoMapper videoMapper,
-                         CreatorListProbe listProbe, UserSettingMapper settingMapper,
-                         SecretCrypto crypto, TaskService taskService,
-                         BilibiliClient bilibiliClient,
-                         YtDlpClient ytDlpClient) {
+                         CreatorListProbe listProbe, FollowPlatformSupport platformSupport,
+                         TaskService taskService, BilibiliClient bilibiliClient,
+                         YtDlpClient ytDlpClient, FollowTaskService followTaskService,
+                         PlatformTransactionManager txManager) {
         this.subMapper = subMapper;
         this.videoMapper = videoMapper;
         this.listProbe = listProbe;
-        this.settingMapper = settingMapper;
-        this.crypto = crypto;
+        this.platformSupport = platformSupport;
         this.taskService = taskService;
         this.bilibiliClient = bilibiliClient;
         this.ytDlpClient = ytDlpClient;
+        this.followTaskService = followTaskService;
+        this.txTemplate = new TransactionTemplate(txManager);
     }
 
     /* ==================== 关注 CRUD ==================== */
 
-    /** 关注列表（含每个订阅的 new 计数，前端渲染角标用） */
+    /** 关注列表（含每个订阅的未读 new 计数，前端渲染角标用；未读=state=new 且 viewed_at IS NULL） */
     public List<FollowDtos.SubVO> listSubs(long userId) {
         List<CreatorSubscription> subs = subMapper.listByUser(userId);
-        // 2026-12-05-8：存量订阅的头像/名称为空（早期创建时未补查）→ 列表读取时懒补一次并落库，
-        // 避免用户看到「头像不展示」还以为坏了。只补空的，不覆盖用户手改过的值。
-        for (CreatorSubscription s : subs) {
-            boolean needName = s.getCreatorName() == null || s.getCreatorName().isBlank();
-            boolean needAvatar = s.getAvatar() == null || s.getAvatar().isBlank();
-            // ★2026-12-06：存量里可能存着**错误的头像**（YouTube 早期取了 thumbnails[0] = 频道横幅）。
-            // 这种记录 avatar 非空、懒补不会碰它，用户就一直看到背景图。
-            // 识别特征：YouTube 横幅 URL 带 `fcrop64=`（裁剪横幅），头像带 `-no-rj` 或 `=s<数字>`。
-            // 命中则强制重新补一次（只针对 YouTube，B站 头像一直是对的）。
-            if (!needAvatar && isWrongYoutubeAvatar(s.getPlatform(), s.getAvatar())) {
-                needAvatar = true;
-            }
-            if (!needName && !needAvatar) continue;
-            try {
-                FollowDtos.ResolveCreatorVO info = resolveCreator(userId,
-                        creatorHomeUrlOf(s.getPlatform(), s.getCreatorUid()));
-                if (info == null) continue;
-                boolean changed = false;
-                if (needName && info.creatorName() != null && !info.creatorName().isBlank()) {
-                    s.setCreatorName(info.creatorName());
-                    changed = true;
-                }
-                if (needAvatar && info.avatar() != null && !info.avatar().isBlank()) {
-                    s.setAvatar(info.avatar());
-                    changed = true;
-                }
-                if (changed) subMapper.updateById(s);
-            } catch (Exception e) {
-                log.debug("懒补创作者信息失败（忽略）: {} {}: {}", s.getPlatform(), s.getCreatorUid(), e.getMessage());
-            }
-        }
+        FollowSubProfileSupport.repairProfiles(userId, subs, subMapper, this);
         List<FollowDtos.SubVO> out = new ArrayList<>(subs.size());
         for (CreatorSubscription s : subs) {
-            int newCount = Math.toIntExact(videoMapper.selectCount(
-                    Wrappers.<SubscriptionVideo>lambdaQuery()
-                            .eq(SubscriptionVideo::getSubscriptionId, s.getId())
-                            .eq(SubscriptionVideo::getState, SubscriptionVideo.STATE_NEW)));
-            out.add(FollowDtos.SubVO.of(s, newCount));
+            out.add(FollowDtos.SubVO.of(s, videoMapper.countNewForSub(s.getId(), true)));
         }
         return out;
     }
 
+    /** 订阅列表（按「订阅页显示合集里的视频」开关重算每个订阅未读数；不改动原 listSubs 存量函数） */
+    public List<FollowDtos.SubVO> listSubsWithVisibility(long userId, boolean includeCollectionVideos) {
+        return listSubs(userId).stream().map(s -> {
+            FollowDtos.SubVO base = includeCollectionVideos ? s
+                    : FollowDtos.withNewCount(s, videoMapper.countNewForSub(s.id(), false));
+            return FollowDtos.withGeneratedTaskCount(base, followTaskService.countChannelGeneratedTasks(userId, s.id()));
+        }).toList();
+    }
+
     /** 新增关注：platform + creatorUid（B站 uid / YouTube channelId 或 @handle） */
-    @Transactional
     public FollowDtos.SubVO addSub(long userId, FollowDtos.AddReq req) {
         String platform = normalizePlatform(req.platform());
         String uid = req.creatorUid() == null ? "" : req.creatorUid().trim();
@@ -213,27 +165,16 @@ public class FollowService {
         s.setCreatorUid(uid);
         // ★2026-12-05-8：名称/头像没传时自动补查一次——否则订阅卡片只显示 UID 与首字母，
         // 用户看到的「头像不展示」正是此因（前端未带 avatar 时字段全为 NULL）。
-        String name = req.creatorName();
-        String avatar = req.avatar();
-        if (name == null || name.isBlank() || avatar == null || avatar.isBlank()) {
-            try {
-                FollowDtos.ResolveCreatorVO info = resolveCreator(userId, creatorHomeUrlOf(platform, uid));
-                if (info != null) {
-                    if ((name == null || name.isBlank()) && info.creatorName() != null) name = info.creatorName();
-                    if ((avatar == null || avatar.isBlank()) && info.avatar() != null) avatar = info.avatar();
-                }
-            } catch (Exception e) {
-                log.warn("订阅时补查创作者信息失败（不阻断订阅）: {} {}: {}", platform, uid, e.getMessage());
-            }
-        }
-        s.setCreatorName(name);
-        s.setAvatar(avatar);
+        String[] profile = FollowSubProfileSupport.fillProfile(
+                userId, platform, uid, req.creatorName(), req.avatar(), this);
+        s.setCreatorName(profile[0]);
+        s.setAvatar(profile[1]);
         s.setSourceUrl(req.sourceUrl() != null && !req.sourceUrl().isBlank()
                 ? req.sourceUrl() : CreatorListProbe.creatorHomeUrl(platform, uid));
         s.setEnabled(1);
         s.setBaselineDone(0);
         s.setCreatedAt(LocalDateTime.now());
-        subMapper.insert(s);
+        txTemplate.executeWithoutResult(tx -> subMapper.insert(s));
 
         // 首次关注：立刻建基线（把当前列表记成「已知」，不灌收件箱）
         try {
@@ -243,7 +184,7 @@ public class FollowService {
             log.warn("关注基线建立失败（不影响关注本身）: sub={} {}: {}", s.getId(), s.getCreatorUid(), e.getMessage());
             s.setLastResult("error: " + e.getMessage());
             s.setBackoffUntil(LocalDateTime.now().plusMinutes(BACKOFF_MIN));
-            subMapper.updateById(s);
+            txTemplate.executeWithoutResult(tx -> subMapper.updateById(s));
         }
 
         // 用户勾选了「同时回填最近 N 条」才真的灌历史。
@@ -270,9 +211,7 @@ public class FollowService {
                     log.warn("异步回填失败（不影响订阅）: sub={} {}", subId, e.getMessage());
                 }
             };
-            // ★必须等主事务提交后再跑：addSub 是 @Transactional，提交前新线程 selectById 查不到
-            // 这条订阅（实测静默 return、后台回填从未执行）。用 afterCommit 钩子排到提交之后，
-            // 非事务场景（测试/直接调用）则立即提交给线程池。
+            // 若处于外层事务（同步激活），排到 afterCommit 再跑；addSub 无注解事务，订阅行已由 txTemplate 提交
             if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
                 org.springframework.transaction.support.TransactionSynchronizationManager
                         .registerSynchronization(new org.springframework.transaction.support.TransactionSynchronization() {
@@ -285,16 +224,13 @@ public class FollowService {
                 backfillWorker.submit(job);
             }
         }
-        return FollowDtos.SubVO.of(s, Math.toIntExact(videoMapper.selectCount(
-                Wrappers.<SubscriptionVideo>lambdaQuery()
-                        .eq(SubscriptionVideo::getSubscriptionId, s.getId())
-                        .eq(SubscriptionVideo::getState, SubscriptionVideo.STATE_NEW))));
+        return FollowDtos.SubVO.of(s, videoMapper.countNewForSub(s.getId(), true));
     }
 
     @Transactional
-    public void removeSub(long userId, long subId) {
-        CreatorSubscription s = ownSub(userId, subId);
-        // 先删收件箱条目（避免孤儿；任务本身已建的不动）
+    public void removeSub(LoginUser user, long subId, String generatedTaskAction, String groupMode) {
+        CreatorSubscription s = ownSub(user.id(), subId);
+        followTaskService.handleChannelCancel(user, s, generatedTaskAction, groupMode);
         videoMapper.delete(Wrappers.<SubscriptionVideo>lambdaQuery()
                 .eq(SubscriptionVideo::getSubscriptionId, s.getId()));
         subMapper.deleteById(s.getId());
@@ -305,10 +241,7 @@ public class FollowService {
         CreatorSubscription s = ownSub(userId, subId);
         s.setEnabled(enabled ? 1 : 0);
         subMapper.updateById(s);
-        return FollowDtos.SubVO.of(s, Math.toIntExact(videoMapper.selectCount(
-                Wrappers.<SubscriptionVideo>lambdaQuery()
-                        .eq(SubscriptionVideo::getSubscriptionId, s.getId())
-                        .eq(SubscriptionVideo::getState, SubscriptionVideo.STATE_NEW))));
+        return FollowDtos.SubVO.of(s, videoMapper.countNewForSub(s.getId(), true));
     }
 
     /* ==================== 检查（核心：只探测） ==================== */
@@ -349,16 +282,16 @@ public class FollowService {
             checkingInFlight.remove(subId);
         }
     }
-
     /**
      * 批量检查所有「冷却/退避已过」的启用订阅（2026-12-11 提速新增）。
      * 供两处共用：① 订阅页进页自动检查；② 进入工作台时的后台检查（设置开关控制，默认开）。
      *
      * 调度：B站 串行 + 1s 间隔（风控敏感，与原前端节奏一致）；YouTube 2 路并行（走代理单次很慢，
      * 串行会把整批拖到几十秒）。单个订阅失败只记在结果里，不影响其它订阅；本方法不抛异常。
+     * @param force 手动「检查更新」=true（#106）：全部启用订阅，绕过冷却/退避/每页上限；自动检查传 false。
      */
-    public FollowDtos.CheckDueResult checkDue(long userId) {
-        List<CreatorSubscription> due = subMapper.listDue(userId, COOLDOWN_MIN, MAX_CHECK_PER_PAGE);
+    public FollowDtos.CheckDueResult checkDue(long userId, boolean force) {
+        List<CreatorSubscription> due = force ? subMapper.listEnabledAll(userId) : subMapper.listDue(userId, COOLDOWN_MIN, MAX_CHECK_PER_PAGE);
         if (due.isEmpty()) {
             return new FollowDtos.CheckDueResult(0, 0, 0, 0, List.of());
         }
@@ -638,7 +571,6 @@ public class FollowService {
     }
 
     /** 回填最近 N 条（用户主动）：先做归属校验再调用内部实现 */
-    @Transactional
     public FollowDtos.CheckResult backfillForUser(long userId, long subId, int n) {
         CreatorSubscription s = ownSub(userId, subId);
         return backfillRecent(s, userId, Math.min(Math.max(n, 1), BACKFILL_MAX));
@@ -653,28 +585,18 @@ public class FollowService {
      *  修法：实际拉取深度至少覆盖基线窗口（`max(n, BASELINE_WINDOW + n)`，封顶 BACKFILL_MAX
      *  对应的两次基线深度），保证能摸到基线之外的历史；`insertIgnore` 本身幂等，
      *  多扫的部分会自动被 known 集合过滤掉，不会误加。 */
-    @Transactional
     public FollowDtos.CheckResult backfillRecent(CreatorSubscription s, long userId, int n) {
         YtDlpClient.CookieSpec cookie = cookieFor(s.getPlatform(), userId);
         String proxy = proxyFor(s.getPlatform());
         int want = Math.max(n, 1);
-        // 已有记录（videoId -> state）：既用于判断「漏」（未收录 / 仍为 baseline），
-        // 也用于决定扫描深度（已收录越多，说明回填推进得越深，需要扫得更远）。
+        // 已有记录（videoId -> state）：判断缺口（未收录/baseline）并决定扫描深度
         Map<String, String> existing = new HashMap<>();
         for (SubscriptionVideo row : videoMapper.selectList(Wrappers.<SubscriptionVideo>lambdaQuery()
                 .eq(SubscriptionVideo::getSubscriptionId, s.getId()))) {
             existing.put(row.getVideoId(), row.getState());
         }
-        // ★2026-12-06 用户实测纠正：yt-dlp 的 B站 space 列表**没有 200 条上限**，
-        // 请求多少给多少（实测 513707194 请求 500 → 返回 500；16301923 请求 1000 → 返回 867），
-        // 且本身就是「最新在前」的时间倒序。
-        // ★2026-12-15 用户反馈优化：原实现只圈列表最前面 want 条——第一次回填后这 N 条必然都已收录，
-        // 第二次点回填只会提示「无需重复回填」，更早的历史永远摸不到（扫描深度 200 白拉）。
-        // 现在改为「沿列表自新到老补漏，凑满 want 条新增/提级才停」：
-        //  · 每次点击都从**点击时的最新一条**开始（用户口径），最新 N 条里的缺口照常补；
-        //  · 已收录的条目跳过、不占名额 → 下一次点击自然继续往更早的历史推进；
-        //  · 扫描深度随已收录数量增长（至少 BACKFILL_SCAN、封顶 BACKFILL_SCAN_MAX），
-        //    老订阅多点几次也能摸到基线之外更深的历史。
+        // yt-dlp 的 B站 space 列表无 200 条上限且「最新在前」；沿列表自新到老补漏、凑满 want 条才停
+        // （已收录条目跳过且不占名额，多次点击自然往更早推进）；扫描深度随已收录数增长并封顶 BACKFILL_SCAN_MAX。
         int scan = Math.min(Math.max(BACKFILL_SCAN, existing.size() + want + CHECK_WINDOW),
                 BACKFILL_SCAN_MAX);
         List<CreatorListProbe.ListItem> items;
@@ -684,29 +606,31 @@ public class FollowService {
             throw new BizException("回填失败：" + e.getMessage());
         }
         List<String> newlyAdded = new ArrayList<>();
-        for (CreatorListProbe.ListItem it : items) {
-            if (newlyAdded.size() >= want) break; // 凑满本次要补的条数
-            String prevState = existing.get(it.videoId());
-            // 2026-12-06：flat 列表里能拿到的时长/发布时间直接存（YouTube 的 flat 自带 duration；
-            // B站 两者都没有，留给 enrichDetails 逐条补）。
-            BigDecimal dur = listDuration(it);
-            LocalDateTime pub = listPublished(it);
-            if (prevState != null) {
-                // 已存在：baseline（订阅时的静默基线）提级为 backlog → 用户终于能在回填列表里看到它；
-                // backlog/queued/new/skipped 保持原状态（不重复、不回退、不占本次名额）
-                if (SubscriptionVideo.STATE_BASELINE.equals(prevState)) {
-                    videoMapper.promoteToBacklog(s.getId(), it.videoId());
-                    // #86：老基线建于「检查路径不存列表字段」的时期，封面/时长/发布时间全空——提级时用列表自带的补上
-                    videoMapper.fillMissingFromList(s.getId(), it.videoId(), it.cover(), dur, pub);
-                    newlyAdded.add(it.videoId());
+        txTemplate.executeWithoutResult(tx -> {
+            for (CreatorListProbe.ListItem it : items) {
+                if (newlyAdded.size() >= want) break; // 凑满本次要补的条数
+                String prevState = existing.get(it.videoId());
+                // 2026-12-06：flat 列表里能拿到的时长/发布时间直接存（YouTube 的 flat 自带 duration；
+                // B站 两者都没有，留给 enrichDetails 逐条补）。
+                BigDecimal dur = listDuration(it);
+                LocalDateTime pub = listPublished(it);
+                if (prevState != null) {
+                    // 已存在：baseline（订阅时的静默基线）提级为 backlog → 用户终于能在回填列表里看到它；
+                    // backlog/queued/new/skipped 保持原状态（不重复、不回退、不占本次名额）
+                    if (SubscriptionVideo.STATE_BASELINE.equals(prevState)) {
+                        videoMapper.promoteToBacklog(s.getId(), it.videoId());
+                        // #86：老基线建于「检查路径不存列表字段」的时期，封面/时长/发布时间全空——提级时用列表自带的补上
+                        videoMapper.fillMissingFromList(s.getId(), it.videoId(), it.cover(), dur, pub);
+                        newlyAdded.add(it.videoId());
+                    }
+                    continue;
                 }
-                continue;
+                // 2026-12-05-13 用户口径：回填的视频进「频道页」而不是「动态/已处理」
+                // 2026-12-06：flat 自带的封面也一并存（YouTube 有；B站 无则由 enrichDetails 补）
+                int c = insertFromList(s, it, SubscriptionVideo.STATE_BACKLOG);
+                if (c > 0) newlyAdded.add(it.videoId());
             }
-            // 2026-12-05-13 用户口径：回填的视频进「频道页」而不是「动态/已处理」
-            // 2026-12-06：flat 自带的封面也一并存（YouTube 有；B站 无则由 enrichDetails 补）
-            int c = insertFromList(s, it, SubscriptionVideo.STATE_BACKLOG);
-            if (c > 0) newlyAdded.add(it.videoId());
-        }
+        });
         // ★2026-12-05-11：flat 列表不返回标题/封面/时长（B站尤其），新增条目必须补详情，
         // 否则动态列表全是「(暂无标题)」+ 黑块，用户根本分不清要生成哪个视频。
         int enriched = enrichAfterInsert(s, userId, newlyAdded);
@@ -748,22 +672,13 @@ public class FollowService {
             for (String vid : videoIds) {
                 BilibiliClient.BiliMeta m = bilibiliClient.detailsByBvid(vid, cookie);
                 if (m == null || m.title() == null) continue;
-                int n = videoMapper.updateDetails(s.getId(), vid, m.title(), m.cover(),
-                        m.duration() == null ? null : java.math.BigDecimal.valueOf(m.duration()),
-                        m.publishEpoch() == null ? null
-                                : LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(m.publishEpoch()),
-                                        java.time.ZoneId.systemDefault()));
-                if (n > 0) ok++;
+                if (updateDetailsInTx(s.getId(), vid, m)) ok++;
                 // 限频：B站 view 接口连续调用易触发风控，逐条之间歇 120ms
                 try { Thread.sleep(120); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
             }
         } else {
-            // YouTube（#86，2026-12-13 改口径）：标题以视频页为准——频道列表给的可能是 UP 主另配的英文版、
-            // 且长标题被截到 100 字符。只要还没按视频页校正过（title_verified=0）就访问一次视频页：
-            // 标题换成原始标题，列表没给的封面/时长/发布时间一并补上（verifyYoutubeTitle）；
-            // 已校正过的条目不再访问视频页。
-            // （历史：2026-12-06 之前这里是「标题已存在就 continue」，而 YouTube 列表自带标题，
-            //   于是时长 / 发布时间从不补；2026-12-06 改成「任一缺失才补」。）
+            // YouTube（#86）：标题以视频页为准（列表标题可能是 UP 主英文版或截断）；未校正（title_verified=0）时
+            // 访问一次视频页换原始标题并补封面/时长/发布时间（verifyYoutubeTitle），已校正的跳过。
             for (String vid : videoIds) {
                 SubscriptionVideo row = videoMapper.selectOne(Wrappers.<SubscriptionVideo>lambdaQuery()
                         .eq(SubscriptionVideo::getSubscriptionId, s.getId())
@@ -782,6 +697,15 @@ public class FollowService {
             }
         }
         return ok;
+    }
+
+    /** B站单条补详情落库：事务回调内只有 DB 写入（网络探测与限频在回调外） */
+    private boolean updateDetailsInTx(long subId, String videoId, BilibiliClient.BiliMeta m) {
+        LocalDateTime at = m.publishEpoch() == null ? null : LocalDateTime.ofInstant(
+                java.time.Instant.ofEpochMilli(m.publishEpoch()), java.time.ZoneId.systemDefault());
+        Integer n = txTemplate.execute(tx -> videoMapper.updateDetails(subId, videoId, m.title(), m.cover(),
+                m.duration() == null ? null : java.math.BigDecimal.valueOf(m.duration()), at));
+        return n != null && n > 0;
     }
 
     /* ==================== #86 YouTube 标题以视频页为准（2026-12-13） ==================== */
@@ -906,8 +830,8 @@ public class FollowService {
         // 所以先走 oEmbed（轻量 JSON、无 yt-dlp、风控豁免度高）；拿不到再退回 yt-dlp 探测（顺带拿精确发布时间）。
         OembedMeta oe = oembedYoutube(row.getVideoId());
         if (oe != null && oe.title() != null && !oe.title().isBlank()) {
-            videoMapper.applyVerifiedTitle(s.getId(), row.getVideoId(), clip(oe.title(), 512),
-                    oe.thumbnail() == null ? null : clip(oe.thumbnail(), 1024), null, null);
+            txTemplate.executeWithoutResult(tx -> videoMapper.applyVerifiedTitle(s.getId(), row.getVideoId(), clip(oe.title(), 512),
+                    oe.thumbnail() == null ? null : clip(oe.thumbnail(), 1024), null, null));
             return true;
         }
         YtDlpClient.ProbeResult pr = null;
@@ -918,18 +842,18 @@ public class FollowService {
             log.debug("YouTube 视频页探测失败（{}）：{}", row.getVideoId(), e.getMessage());
         }
         if (pr == null || pr.title() == null || pr.title().isBlank()) {
-            videoMapper.markTitleTried(s.getId(), row.getVideoId());
+            txTemplate.executeWithoutResult(tx -> videoMapper.markTitleTried(s.getId(), row.getVideoId()));
             return false;
         }
         // ★单位注意：YtDlpClient.probe() 的 publishEpoch 取自 yt-dlp 的 timestamp 字段，是 **秒**
         //（B站 detailsByBvid 内部已 *1000 转毫秒，两者不同），这里必须用 ofEpochSecond。
         // 封面 / 时长为空或 0 时传 null：SQL 里是 COALESCE(新值, 旧值)，传空串或 0 会把列表已有的好值盖掉。
-        videoMapper.applyVerifiedTitle(s.getId(), row.getVideoId(), clip(pr.title(), 512),
-                pr.thumbnail() == null || pr.thumbnail().isBlank() ? null : clip(pr.thumbnail(), 1024),
-                pr.duration() == null || pr.duration() <= 0 ? null : BigDecimal.valueOf(pr.duration()),
-                pr.publishEpoch() == null ? null
-                        : LocalDateTime.ofInstant(java.time.Instant.ofEpochSecond(pr.publishEpoch()),
-                                java.time.ZoneId.systemDefault()));
+        final YtDlpClient.ProbeResult prFinal = pr;
+        txTemplate.executeWithoutResult(tx -> videoMapper.applyVerifiedTitle(s.getId(), row.getVideoId(), clip(prFinal.title(), 512),
+                prFinal.thumbnail() == null || prFinal.thumbnail().isBlank() ? null : clip(prFinal.thumbnail(), 1024),
+                prFinal.duration() == null || prFinal.duration() <= 0 ? null : BigDecimal.valueOf(prFinal.duration()),
+                prFinal.publishEpoch() == null ? null : LocalDateTime.ofInstant(java.time.Instant.ofEpochSecond(prFinal.publishEpoch()),
+                        java.time.ZoneId.systemDefault())));
         return true;
     }
 
@@ -1026,15 +950,18 @@ public class FollowService {
      * @return items + olderSkipped（窗口外已收起的已忽略条数，供前端提示）
      */
     public FollowDtos.InboxVO listInbox(long userId, int limit) {
-        return listInbox(userId, limit, SKIP_VISIBLE_DAYS);
+        return listInbox(userId, limit, SKIP_VISIBLE_DAYS, false);
+    }
+    public FollowDtos.InboxVO listInbox(long userId, int limit, boolean includeCollectionVideos) {
+        return listInbox(userId, limit, SKIP_VISIBLE_DAYS, includeCollectionVideos);
     }
 
-    public FollowDtos.InboxVO listInbox(long userId, int limit, int skipDays) {
+    public FollowDtos.InboxVO listInbox(long userId, int limit, int skipDays, boolean includeCollectionVideos) {
         // #86：有待校正标题的 YouTube 条目 → 后台任务补（已有任务在跑 / 冷却中时什么都不做）。
         // 放在读取路径上 = 上次失败后下次进页自动重试，前端不用额外调用。
         kickTitleFix(userId);
         int days = Math.max(skipDays, 1);
-        List<SubscriptionVideo> list = videoMapper.listForInbox(userId, Math.min(Math.max(limit, 1), 300), days, false);
+        List<SubscriptionVideo> list = videoMapper.listForInbox(userId, Math.min(Math.max(limit, 1), 300), days, false, includeCollectionVideos);
         // ★2026-12-05-11：存量条目（此修复前回填的）标题为空 → 进来时懒补一次并落库，
         // 避免用户一直看到「(暂无标题)」。只补 title 为空的，且每订阅最多补 12 条（限频防封）。
         lazyEnrichMissingTitles(userId, list);
@@ -1069,7 +996,7 @@ public class FollowService {
         // 窗口外已收起的已忽略条数（提示「更早的 N 条已收起」，记录仍在库里用于去重）
         long older = 0;
         try {
-            older = videoMapper.countSkippedOlderThan(userId, days);
+            older = videoMapper.countSkippedOlderThan(userId, days, includeCollectionVideos);
         } catch (Exception e) {
             log.debug("统计已收起的已忽略条数失败（不影响列表）: {}", e.getMessage());
         }
@@ -1121,23 +1048,37 @@ public class FollowService {
 
     /** 未读角标（顶栏）：全部 new 的条数 */
     public int newCount(long userId) {
-        return subMapper.countNewByUser(userId);
+        return newCount(userId, false);
     }
 
-    /** 忽略一条（new → skipped）；也支持撤销（skipped → new） */
+    public int newCount(long userId, boolean includeCollectionVideos) {
+        return subMapper.countNewByUser(userId, includeCollectionVideos);
+    }
+
+    /** 状态切换：忽略（new→skipped）/ 撤回忽略（skipped→new）/ 设为已查看或恢复新视频（state=new 且 viewed_at 置空/置 now）。 */
     @Transactional
     public void setVideoState(long userId, long videoId, String state) {
         SubscriptionVideo v = ownVideo(userId, videoId);
-        if (!SubscriptionVideo.STATE_NEW.equals(state) && !SubscriptionVideo.STATE_SKIPPED.equals(state)) {
-            throw new BizException("不支持的状态：" + state);
-        }
-        videoMapper.markState(v.getId(), state);
+        LocalDateTime now = FollowViewedSupport.now();
+        FollowViewedSupport.apply(state, v.getState(),
+                () -> videoMapper.markViewed(v.getId(), now),
+                () -> videoMapper.markState(v.getId(), SubscriptionVideo.STATE_NEW),
+                () -> videoMapper.markState(v.getId(), SubscriptionVideo.STATE_SKIPPED));
+    }
+
+    /** 批量标记动态收件箱未读 new 为已查看：all=true 全部；否则只标 ids 中属于当前用户的未读行。 */
+    @Transactional
+    public int markInboxViewed(long userId, List<Long> ids, boolean all) {
+        LocalDateTime now = FollowViewedSupport.now();
+        if (all) return videoMapper.markViewedForUser(userId, null, now);
+        if (ids == null || ids.isEmpty()) return 0;
+        return videoMapper.markViewedForUser(userId, ids, now);
     }
 
     /** 用这一条创建任务（用户明确点了「生成」才走这里）；返回任务 id 供前端跳转。
      *
-     * @param templateId 总结模板（2026-12-08 用户需求）：null/0=默认五段；-2=内容总结；-1=灵活总结；>0=自定义。
-     *                   由前端「生成时选模板」弹窗传入（设置→常规开关控制要不要弹）；不传=默认五段。
+     * @param templateId 总结模板（2026-12-08 用户需求）：null/0=标准总结；-1=灵活总结；>0=自定义（-2/-3 已下线按标准总结处理）。
+     *                   由前端「生成时选模板」弹窗传入（设置→常规开关控制要不要弹）；不传=标准总结。
      *                   校验与解析复用 SummaryTemplateService（已删/他人的模板会抛错）。
      */
     @Transactional
@@ -1148,16 +1089,18 @@ public class FollowService {
     @Transactional
     public long createTaskFromVideo(long userId, LoginUser user, long videoId, Long templateId) {
         SubscriptionVideo v = ownVideo(userId, videoId);
-        if (SubscriptionVideo.STATE_QUEUED.equals(v.getState()) && v.getTaskId() != null) {
+        if (SubscriptionVideo.STATE_QUEUED.equals(v.getState()) && v.getTaskId() != null
+                && !taskService.isDeleted(v.getTaskId())) {
             return v.getTaskId(); // 已建过：幂等返回
         }
         if (v.getVideoUrl() == null || v.getVideoUrl().isBlank()) {
             throw new BizException("该条目缺少视频链接，无法创建任务");
         }
-        // 复用现有建任务链路（下载/转写/总结全套），子语言不指定
-        var vo = taskService.createLinkTask(user, v.getVideoUrl(), templateId, null, null);
-        videoMapper.markQueued(v.getId(), vo.id());
-        return vo.id();
+        CreatorSubscription s = ownSub(userId, v.getSubscriptionId());
+        long taskId = followTaskService.createTaskFromFollow(user, s.getPlatform(), v.getVideoUrl(), templateId,
+                VideoTask.ORIGIN_CHANNEL);
+        videoMapper.markQueued(v.getId(), taskId);
+        return taskId;
     }
 
     /* ==================== 内部工具 ==================== */
@@ -1182,38 +1125,14 @@ public class FollowService {
         return v;
     }
 
-    /** B站必需 Cookie（匿名必被风控）；YouTube 有就带、没有也能用 */
+    /** B站必需 Cookie（匿名必被风控）；YouTube 有就带、没有也能用（公共实现见 FollowPlatformSupport） */
     private YtDlpClient.CookieSpec cookieFor(String platform, long userId) {
-        UserSetting st = settingMapper.selectById(userId);
-        if (st == null) {
-            if (Platforms.BILIBILI.equals(platform)) {
-                throw new BizException("检查 B站 关注需要登录 Cookie，请到「Cookie 管理」扫码登录后重试");
-            }
-            return null;
-        }
-        byte[] enc = null;
-        if (Platforms.BILIBILI.equals(platform)) enc = st.getBilibiliCookieEnc();
-        else if (Platforms.YOUTUBE.equals(platform)) enc = st.getYoutubeCookieEnc();
-        String raw = enc == null ? null : crypto.decrypt(enc);
-        if (raw == null || raw.isBlank()) {
-            if (Platforms.BILIBILI.equals(platform)) {
-                throw new BizException("检查 B站 关注需要登录 Cookie，请到「Cookie 管理」扫码登录后重试");
-            }
-            return null;
-        }
-        // 落到临时目录（yt-dlp --cookies 需要文件）
-        Path dir;
-        try {
-            dir = java.nio.file.Files.createTempDirectory("v2n-follow-cookie");
-        } catch (java.io.IOException e) {
-            throw new BizException("Cookie 临时文件创建失败");
-        }
-        return YtDlpClient.buildCookieSpec(raw, dir);
+        return platformSupport.cookieFor(platform, userId);
     }
 
     /** 代理：仅 YouTube 需要（被墙）；B站直连 */
     private String proxyFor(String platform) {
-        return Platforms.YOUTUBE.equals(platform) ? ytdlpProxy : null;
+        return platformSupport.proxyFor(platform);
     }
 
     private static String normalizePlatform(String p) {
@@ -1346,29 +1265,12 @@ public class FollowService {
         }
     }
 
-    /** 创作者主页 URL（补查信息用；裸 UID/@handle 也能拼出正确主页） */
-    private static String creatorHomeUrlOf(String platform, String uid) {
-        if (Platforms.BILIBILI.equals(platform)) {
-            return "https://space.bilibili.com/" + uid;
-        }
-        return CreatorListProbe.creatorHomeUrl(platform, uid);
-    }
-
     /**
      * 编辑订阅（2026-12-05-8 用户需求：「回填右侧更多菜单加编辑订阅，可修改名称和头像」）。
      * 只允许改展示信息（名称/头像），不允许改 platform/creatorUid —— 那等于换一个订阅对象，
      * 应走取消 + 重新订阅（保留历史收件箱的正确归属）。
      */
     @Transactional
-    /** YouTube 头像是否「存成了频道横幅」（2026-12-06）：横幅 URL 带 fcrop64=，且不含头像签名 -no-rj。
-     *  用于懒补时识别并修正存量脏数据。B站 头像不受影响。 */
-    private static boolean isWrongYoutubeAvatar(String platform, String avatar) {
-        if (!Platforms.YOUTUBE.equals(platform) || avatar == null) return false;
-        String u = avatar;
-        if (!u.contains("yt3.") && !u.contains("googleusercontent")) return false;
-        return u.contains("fcrop64=") && !u.contains("-no-rj");
-    }
-
     public FollowDtos.SubVO updateSub(long userId, long subId, String creatorName, String avatar) {
         CreatorSubscription s = ownSub(userId, subId);
         if (creatorName != null) {
@@ -1380,11 +1282,7 @@ public class FollowService {
             s.setAvatar(a.isEmpty() ? null : (a.length() > 1024 ? a.substring(0, 1024) : a));
         }
         subMapper.updateById(s);
-        int newCount = Math.toIntExact(videoMapper.selectCount(
-                Wrappers.<SubscriptionVideo>lambdaQuery()
-                        .eq(SubscriptionVideo::getSubscriptionId, s.getId())
-                        .eq(SubscriptionVideo::getState, SubscriptionVideo.STATE_NEW)));
-        return FollowDtos.SubVO.of(s, newCount);
+        return FollowDtos.SubVO.of(s, videoMapper.countNewForSub(s.getId(), true));
     }
 
     /** 置顶 / 取消置顶（置顶项整体排前，置顶项之间仍按 sort_order 再排） */
@@ -1396,38 +1294,30 @@ public class FollowService {
 
     /** 明文 Cookie（反查创作者用；无则 null，B站调用方会自己判断） */
     private String rawCookie(long userId, String platform) {
-        UserSetting st = settingMapper.selectById(userId);
-        if (st == null) return null;
-        byte[] enc = Platforms.BILIBILI.equals(platform) ? st.getBilibiliCookieEnc() : st.getYoutubeCookieEnc();
-        return enc == null ? null : crypto.decrypt(enc);
+        return platformSupport.rawCookie(userId, platform);
     }
 
     /** CookieSpec 版本（YouTube yt-dlp 需要文件形式） */
     private YtDlpClient.CookieSpec cookieSpec(long userId, String platform) {
-        String raw = rawCookie(userId, platform);
-        if (raw == null || raw.isBlank()) return null;
-        try {
-            return YtDlpClient.buildCookieSpec(raw, java.nio.file.Files.createTempDirectory("v2n-resolve-cookie"));
-        } catch (java.io.IOException e) {
-            return null;
-        }
+        return platformSupport.cookieSpec(userId, platform);
     }
 
     /** 建基线（首次关注时用；也供重试用） */
-    @Transactional
     public void baseline(CreatorSubscription s, long userId) {
         YtDlpClient.CookieSpec cookie = cookieFor(s.getPlatform(), userId);
         String proxy = proxyFor(s.getPlatform());
         List<CreatorListProbe.ListItem> items = listProbe.listRecent(
                 s.getPlatform(), s.getCreatorUid(), CHECK_WINDOW, cookie, proxy);
-        Set<String> known = new HashSet<>(videoMapper.listKnownVideoIds(s.getId()));
-        for (CreatorListProbe.ListItem it : items) {
-            if (known.contains(it.videoId())) continue;
-            insertFromList(s, it, SubscriptionVideo.STATE_BASELINE);
-        }
-        s.setBaselineDone(1);
-        s.setLastCheckedAt(LocalDateTime.now());
-        s.setLastResult("ok: 基线已建立（" + items.size() + " 条）");
-        subMapper.updateById(s);
+        txTemplate.executeWithoutResult(tx -> {
+            Set<String> known = new HashSet<>(videoMapper.listKnownVideoIds(s.getId()));
+            for (CreatorListProbe.ListItem it : items) {
+                if (known.contains(it.videoId())) continue;
+                insertFromList(s, it, SubscriptionVideo.STATE_BASELINE);
+            }
+            s.setBaselineDone(1);
+            s.setLastCheckedAt(LocalDateTime.now());
+            s.setLastResult("ok: 基线已建立（" + items.size() + " 条）");
+            subMapper.updateById(s);
+        });
     }
 }

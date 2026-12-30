@@ -56,23 +56,23 @@ function submit() {
           :model-value="index"
           filterable
           size="small"
-          title="选句听写：输入或下拉选句号，跳转后自动播放"
+          :title="$t('player.f8985783')"
           @change="(n: number) => emit('jump', n)"
         >
-          <el-option v-for="n in total" :key="n" :label="`第 ${n} 句`" :value="n" />
+          <el-option v-for="n in total" :key="n" :label="$t('player.876b34ec', [n])" :value="n" />
         </el-select>
-        <span class="dict-no">听写 {{ index }} / {{ total }}</span>
-        <span class="dict-hint">点播放听这句，把听到的打出来（大小写与标点不计）</span>
+        <span class="dict-no">{{ $t('player.65b0d5bb') }} {{ index }} / {{ total }}</span>
+        <span class="dict-hint">{{ $t('player.e2b79a22') }}</span>
       </div>
       <div class="dict-ops">
-        <button class="dict-nav" :disabled="index <= 1" title="上一句（自动播放重听）" @click="emit('prev')">
-          <el-icon :size="14"><ArrowLeft /></el-icon>上一句
+        <button class="dict-nav" :disabled="index <= 1" :title="$t('player.754dfc8f')" @click="emit('prev')">
+          <el-icon :size="14"><ArrowLeft /></el-icon>{{ $t('player.2b28785a') }}
         </button>
-        <button class="dict-play" title="播放这句（播完自动停）" @click="emit('play')">
-          <el-icon :size="14"><CaretRight /></el-icon>播放这句 / 重听
+        <button class="dict-play" :title="$t('player.50bcacea')" @click="emit('play')">
+          <el-icon :size="14"><CaretRight /></el-icon>{{ $t('player.3821888c') }}
         </button>
-        <button class="dict-nav" :disabled="index >= total" title="下一句（自动播放）" @click="emit('next')">
-          <el-icon :size="14"><ArrowRight /></el-icon>下一句
+        <button class="dict-nav" :disabled="index >= total" :title="$t('player.8ac76c52')" @click="emit('next')">
+          <el-icon :size="14"><ArrowRight /></el-icon>{{ $t('player.999f2644') }}
         </button>
       </div>
       <el-input
@@ -80,37 +80,37 @@ function submit() {
         type="textarea"
         :rows="2"
         :disabled="!!result"
-        placeholder="输入你听到的句子…（Enter 提交）"
+        :placeholder="$t('player.d6b123da')"
         @keydown.enter.exact.prevent="submit"
       />
       <template v-if="result">
         <div class="dict-result" :class="{ all: result.allOk }">
           <template v-if="result.allOk">
             <el-icon :size="16" style="color: var(--el-color-success)"><Check /></el-icon>
-            <span class="all-txt">全对！</span>
+            <span class="all-txt">{{ $t('player.3c857174') }}</span>
           </template>
           <template v-else>
             <div class="res-row">
-              <template v-for="(w, i) in result.words" :key="i">
+              <template v-for="w in result.words" :key="JSON.stringify(w)">
                 <span :class="w.ok ? 'w-ok' : 'w-bad'">{{ w.got || '␣' }}</span>
               </template>
             </div>
             <div v-if="!result.allOk" class="res-exp">
               <el-icon :size="13" style="color: var(--el-color-danger)"><CircleClose /></el-icon>
-              正确：<span class="exp-text">{{ sent.text }}</span>
+              {{ $t('player.dc2408fa') }}<span class="exp-text">{{ sent.text }}</span>
             </div>
           </template>
         </div>
         <div class="dict-ops">
-          <button class="dict-next" @click="emit('done')">下一句 →</button>
+          <button class="dict-next" @click="emit('done')">{{ $t('player.94faa86b') }}</button>
         </div>
       </template>
       <div v-else class="dict-ops">
-        <button class="dict-submit" :disabled="!typed.trim()" @click="submit">提交</button>
-        <button class="dict-skip" @click="emit('done')">跳过</button>
+        <button class="dict-submit" :disabled="!typed.trim()" @click="submit">{{ $t('player.a2e86f4a') }}</button>
+        <button class="dict-skip" @click="emit('done')">{{ $t('player.22897f4a') }}</button>
       </div>
     </template>
-    <div v-else class="dict-empty">没有可听写的句子</div>
+    <div v-else class="dict-empty">{{ $t('player.7c5520ac') }}</div>
   </div>
 </template>
 

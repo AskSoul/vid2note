@@ -26,11 +26,15 @@ public class LlmClient {
 
     private final RestClient client;
     private final com.fasterxml.jackson.databind.ObjectMapper om;
+    /** 2026-12-18：Token 用量记录器（每次成功调用记一行，服务商未报 usage 记作未上报） */
+    private final LlmUsageRecorder usageRecorder;
 
     public LlmClient(@Qualifier("llmRestClient") RestClient client,
-                     com.fasterxml.jackson.databind.ObjectMapper om) {
+                     com.fasterxml.jackson.databind.ObjectMapper om,
+                     LlmUsageRecorder usageRecorder) {
         this.client = client;
         this.om = om;
+        this.usageRecorder = usageRecorder;
     }
 
     /**
@@ -67,7 +71,7 @@ public class LlmClient {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record ChatResp(List<Choice> choices) {
+    public record ChatResp(List<Choice> choices, JsonNode usage) {
         @JsonIgnoreProperties(ignoreUnknown = true)
         public record Choice(@com.fasterxml.jackson.annotation.JsonProperty("finish_reason") String finishReason,
                              Message message) {
@@ -124,6 +128,12 @@ public class LlmClient {
      */
     public ChatOutcome chatDetailed(String baseUrl, String apiKey, String model, List<ChatMessage> messages,
                                     Integer maxTokens, boolean thinkingDisabled) {
+        return chatDetailed(baseUrl, apiKey, model, messages, maxTokens, thinkingDisabled, true);
+    }
+
+    /** recordUsage=false 用于连通性测试等探测调用（不计入 Token 用量统计） */
+    public ChatOutcome chatDetailed(String baseUrl, String apiKey, String model, List<ChatMessage> messages,
+                                    Integer maxTokens, boolean thinkingDisabled, boolean recordUsage) {
         Map<String, Object> body = new java.util.HashMap<>();
         body.put("model", model);
         body.put("messages", messages);
@@ -174,6 +184,9 @@ public class LlmClient {
             String content = resp.choices().get(0).message().content();
             log.info("LLM 调用完成: {}ms, 返回 {} 字符, 思考{}", System.currentTimeMillis() - callStart,
                     content == null ? 0 : content.length(), thinkingDisabled ? "关" : "默认");
+            if (recordUsage) {
+                usageRecorder.record(baseUrl, model, parseUsage(resp.usage()));
+            }
             return new ChatOutcome(content, finish, truncated);
         } catch (RestClientResponseException e) {
             log.warn("LLM 调用失败: status={}, body={}", e.getStatusCode(), snippet(e.getResponseBodyAsString()));
@@ -208,8 +221,10 @@ public class LlmClient {
     public record ToolCall(String id, String name, String arguments) {
     }
 
-    /** 流式回合累计结果（#23 工具循环）：toolCalls 非空=模型请求调工具，调用方执行后追加消息继续下一轮 */
-    public record StreamTurn(String content, String finishReason, List<ToolCall> toolCalls) {
+    /** 流式回合累计结果（#23 工具循环）：toolCalls 非空=模型请求调工具，调用方执行后追加消息继续下一轮。
+     *  2026-12-18：usage=服务商本次返回的真实 usage（null=未上报），供 AI 助手对话用量面板使用。 */
+    public record StreamTurn(String content, String finishReason, List<ToolCall> toolCalls,
+                             LlmUsageRecorder.TokenUsage usage) {
         public boolean hasToolCalls() {
             return toolCalls != null && !toolCalls.isEmpty();
         }
@@ -231,6 +246,8 @@ public class LlmClient {
         body.put("messages", messages);
         body.put("temperature", 0.3);
         body.put("stream", true);
+        // 2026-12-18：OpenAI 兼容协议需显式请求，流末才返回 usage（Token 用量统计依赖）
+        body.put("stream_options", java.util.Map.of("include_usage", true));
         if (maxTokens != null) {
             body.put("max_tokens", maxTokens);
         }
@@ -241,6 +258,7 @@ public class LlmClient {
         long callStart = System.currentTimeMillis();
         try {
             String[] finish = new String[1];
+            LlmUsageRecorder.TokenUsage[] usageAcc = new LlmUsageRecorder.TokenUsage[1];
             StringBuilder contentAcc = new StringBuilder();
             // tool_calls 片段累积：index → [id, name, arguments]
             Map<Integer, String> tcId = new java.util.HashMap<>();
@@ -273,7 +291,13 @@ public class LlmClient {
                                 }
                                 JsonNode chunk;
                                 try {
-                                    chunk = om.readTree(payload).path("choices").path(0);
+                                    JsonNode root = om.readTree(payload);
+                                    JsonNode uNode = root.path("usage");
+                                    if (uNode.isObject()) {
+                                        LlmUsageRecorder.TokenUsage parsed = parseUsage(uNode);
+                                        if (parsed != null) usageAcc[0] = parsed;
+                                    }
+                                    chunk = root.path("choices").path(0);
                                 } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                                     continue; // 非JSON行（部分网关注释/心跳）跳过
                                 }
@@ -321,7 +345,8 @@ public class LlmClient {
             }
             log.info("LLM 流式调用完成: {}ms, model={}, finish={}, tools={}", System.currentTimeMillis() - callStart,
                     model, finish[0], toolCalls.size());
-            return new StreamTurn(contentAcc.toString(), finish[0], toolCalls);
+            usageRecorder.record(baseUrl, model, usageAcc[0]);
+            return new StreamTurn(contentAcc.toString(), finish[0], toolCalls, usageAcc[0]);
         } catch (RestClientResponseException e) {
             log.warn("LLM 流式调用失败: status={}, body={}", e.getStatusCode(), snippet(e.getResponseBodyAsString()));
             throw new BizException("LLM 调用失败(" + e.getStatusCode().value() + "): " + snippet(e.getResponseBodyAsString()));
@@ -356,7 +381,7 @@ public class LlmClient {
         // 实测 3~24s 波动；先带 thinking disabled 探测（与总结开关同一参数），
         // 模型不支持该参数报错时回退默认模式再试一次；鉴权错误无需重试直接判失败。
         try {
-            chatDirect(baseUrl, apiKey, model, List.of(ChatMessage.user("ping")), 1, true);
+            chatDetailed(baseUrl, apiKey, model, List.of(ChatMessage.user("ping")), 1, true, false);
             return new LlmTestResult(true, System.currentTimeMillis() - start, "连通正常（补全接口）");
         } catch (BizException e) {
             String msg = String.valueOf(e.getMessage());
@@ -366,7 +391,7 @@ public class LlmClient {
         } catch (Exception ignored) {
         }
         try {
-            chatDirect(baseUrl, apiKey, model, List.of(ChatMessage.user("ping")), 1, false);
+            chatDetailed(baseUrl, apiKey, model, List.of(ChatMessage.user("ping")), 1, false, false);
             return new LlmTestResult(true, System.currentTimeMillis() - start, "连通正常（补全接口）");
         } catch (BizException e) {
             return fail(start, e.getMessage());
@@ -377,6 +402,22 @@ public class LlmClient {
 
     private static LlmTestResult fail(long start, String msg) {
         return new LlmTestResult(false, System.currentTimeMillis() - start, msg);
+    }
+
+    /** 解析 OpenAI 兼容 usage 对象：总/输入/输出/缓存命中（DeepSeek prompt_cache_hit_tokens、OpenAI prompt_tokens_details.cached_tokens） */
+    private static LlmUsageRecorder.TokenUsage parseUsage(JsonNode u) {
+        if (u == null || !u.isObject()) return null;
+        long prompt = u.path("prompt_tokens").asLong(0);
+        long completion = u.path("completion_tokens").asLong(0);
+        long total = u.path("total_tokens").asLong(0);
+        long cache = u.path("prompt_cache_hit_tokens").asLong(0);
+        if (cache == 0 && u.path("prompt_tokens_details").isObject()) {
+            cache = u.path("prompt_tokens_details").path("cached_tokens").asLong(0);
+        }
+        if (cache == 0) cache = u.path("cache_read_input_tokens").asLong(0);
+        if (total == 0) total = prompt + completion;
+        if (prompt == 0 && completion == 0 && total == 0 && cache == 0) return null;
+        return new LlmUsageRecorder.TokenUsage(prompt, completion, cache, total);
     }
 
     private static void applyAuth(org.springframework.http.HttpHeaders h, String apiKey) {

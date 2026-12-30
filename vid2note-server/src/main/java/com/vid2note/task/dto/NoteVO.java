@@ -24,7 +24,7 @@ public record NoteVO(
         List<Cue> cues,
         String summaryMd,
         Object mapTree,
-        /** 生成该笔记所用的总结模板：null=默认五段模板，-1=灵活总结，>0=自定义模板 id */
+        /** 生成该笔记所用的总结模板：null=标准总结，-1=灵活总结，>0=自定义模板 id */
         Long templateId,
         /** 原始视频来源链接（上传任务为 null），字幕笔记导出 PDF 等场景展示 */
         String sourceUrl,
@@ -47,5 +47,21 @@ public record NoteVO(
         /** 视频简介（≤2000 字）；null=未采集 */
         String description,
         /** 平台标识（local/bilibili/douyin/…，供前端降级展示） */
-        String platform) {
+        String platform,
+        /** 总结内容版本号（自动保存冲突检测；试看/无总结时为 null） */
+        String summaryRevision,
+        /** 实际生成总结的方式：full=全文单次 / chunked=分段摘要；旧任务/试看为 null */
+        String summaryMode,
+        /** 全文单次自动降级为分段摘要的原因：context_length / truncated；未降级/旧任务为 null */
+        String summaryFallbackReason,
+        /** 总结是否基于旧文稿（summary.meta.json 指纹 ≠ 当前 cues.json 哈希；旧任务未知为 false） */
+        boolean summaryStale,
+        /** 导图是否基于旧总结（map.json sourceSummaryRevision ≠ 当前总结哈希，或上游已过期） */
+        boolean mapStale,
+        /** 导图 LLM 生成失败原因（map.error.json；仅导图缺失时非 null，供导图页签失败占位） */
+        String mapError,
+        /** 当前是否存在真实总结产物（历史快照回填 summaryMd 时仍为 false；用于导图重构前判断） */
+        boolean hasSummary,
+        /** 翻译状态（#105/#113）：按第一/第二语言分桶的总结/导图译文与同步元数据；试看/平台预览为 null */
+        TranslationStateVO translation) {
 }

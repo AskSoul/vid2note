@@ -81,7 +81,7 @@ public class ChunkStep implements PipelineStep {
 
     @Override
     public boolean skip(TaskContext ctx) {
-        // 词块标注生成开关（2026-11-17，设置→大模型）：关闭后流水线不自动标注；
+        // 词块标注生成开关（2026-11-17，设置→供应商）：关闭后流水线不自动标注；
         // 显式请求（重新生成 chunks / 播放器打开显示开关按需补标）经 forceChunks 仍生成
         if (!ctx.chunkAnnotation() && !ctx.forceChunks()) {
             return true;

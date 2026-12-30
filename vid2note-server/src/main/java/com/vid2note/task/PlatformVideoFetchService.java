@@ -118,7 +118,7 @@ public class PlatformVideoFetchService {
                     .forEach(p -> {
                         try {
                             Files.deleteIfExists(p);
-                        } catch (Exception ignored) {
+                        } catch (Exception ignored) { /* 删除临时文件失败可忽略 */
                         }
                     });
         } catch (Exception e) {
@@ -278,7 +278,7 @@ public class PlatformVideoFetchService {
                     .forEach(p -> {
                         try {
                             Files.deleteIfExists(p);
-                        } catch (Exception ignored) {
+                        } catch (Exception ignored) { /* 删除临时文件失败可忽略 */
                         }
                     });
         } catch (Exception e) {

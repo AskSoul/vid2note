@@ -5,6 +5,7 @@ import { groupParagraphs, groupSentences, groupTurns } from '@/utils/transcript'
 import { hasMultipleSpeakers } from '@/utils/speaker'
 import type { Sentence } from '@/utils/transcript'
 import type { Cue } from '@/api/types'
+import { t as i18nT } from '@/i18n'
 
 /**
  * 下载内容生成（播放器下载菜单与工作台批量下载共用，保证两处产物口径一致）：
@@ -32,7 +33,7 @@ export interface TranscriptTxtOpts {
 export function buildTranscriptTxt(sentences: Sentence[], opts: TranscriptTxtOpts = {}): string {
   const lines: string[] = []
   for (const sn of sentences) {
-    const prefix = opts.spk && sn.spk !== undefined ? `${speakerLabel(sn.spk)}：` : ''
+    const prefix = opts.spk && sn.spk !== undefined ? `${speakerLabel(sn.spk)}${i18nT('common.punct.colon')}` : ''
     lines.push(`${opts.ts ? `[${shortTime(sn.s)}] ` : ''}${prefix}${sn.text}`)
     const sec = opts.secMap?.get(sn.startIdx)
     if (sec) lines.push(sec)
@@ -42,7 +43,7 @@ export function buildTranscriptTxt(sentences: Sentence[], opts: TranscriptTxtOpt
 
 /** 笔记 Markdown：标题 + 内容总结（keepTs=false 剥除要点时间戳） */
 export function buildNoteMarkdown(title: string, summaryMd: string, keepTs: boolean): string {
-  const out: string[] = [`# ${title || '视频笔记'}`, '']
+  const out: string[] = [`# ${title || i18nT('ui.cec2706e')}`, '']
   const summary = (summaryMd || '').trim()
   if (summary) {
     out.push(keepTs ? summary : stripSummaryTs(summary), '')

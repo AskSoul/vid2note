@@ -17,7 +17,7 @@ const emit = defineEmits<{ (e: 'toggle'): void }>()
   <button
     class="dlg-max"
     type="button"
-    :title="props.full ? '还原为窗口大小' : '全屏显示（铺满窗口）'"
+    :title="props.full ? $t('player.68f6cc8b') : $t('player.c300f488')"
     @click="emit('toggle')"
   >
     <el-icon :size="15"><ScaleToOriginal v-if="props.full" /><FullScreen v-else /></el-icon>

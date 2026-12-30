@@ -1,4 +1,4 @@
-import { marked } from 'marked'
+import { Marked, marked } from 'marked'
 
 /**
  * CJK 宽松加粗（2026-11-04）：CommonMark 的 flanking 规则会拒绝「开启 ** 紧跟标点」的组合——
@@ -59,15 +59,67 @@ export function escapeSingleTildes(src: string): string {
  * 2. 中文汉字 + `**` + 中文标点 → 修复开启侧（`成瘾**：为什么`）；
  * 3. 非空白非字母数字 + `**` + 中文汉字 → 修复闭合侧（`Medicine.**你`）。
  */
-export function renderMd(src: string): string {
-  const text = escapeSingleTildes(src.trim())
+/** 2026-12-21：清理总结小节标题末尾被模型抄进去的「（可选）」说明标记（只动 Markdown 标题行尾） */
+export function stripOptionalHeadingMarkers(src: string): string {
+  return (src || '').replace(
+    /^(#{1,6}[ \t]+[^\n]*?)[ \t]*[（(【[][^）)】\]\n]*?(?:可选|选填|optional)[^）)】\]\n]*[）)】\]][ \t]*$/gim,
+    '$1',
+  )
+}
+
+function prepareMarkdownText(src: string): string {
+  const text = escapeSingleTildes((src || '').trim())
   if (!text) return ''
   const cp = '\\u3000-\\u303f\\uff00-\\uffef' // 中文标点（CJK 符号 + 全角）
   const han = '\\u4e00-\\u9fff' // 汉字
-  const prepared = text
+  return text
     .replace(new RegExp(`([${cp}])(\\*+)`, 'g'), `$1\u200b$2`)
     .replace(new RegExp(`([${han}])(\\*+)([${cp}])`, 'g'), `$1$2\u200b$3`)
     .replace(new RegExp(`([^*\\s\\w])(\\*+)([${han}])`, 'g'), `$1\u200b$2$3`)
-  const html = marked.parse(prepared, { async: false, breaks: true }) as string
+}
+
+function stripCodeZwsp(html: string): string {
   return html.replace(/(<code[\s\S]*?<\/code>)/g, (m) => m.replace(/\u200b/g, ''))
+}
+
+export function renderMd(src: string): string {
+  const prepared = prepareMarkdownText(src)
+  if (!prepared) return ''
+  const html = marked.parse(prepared, { async: false, breaks: true }) as string
+  return stripCodeZwsp(html)
+}
+
+export interface ReaderRenderResult {
+  html: string
+  taskCount: number
+}
+
+/**
+ * 阅读模式渲染：与 renderMd 同口径（围栏/CJK 加粗/单波浪保护/breaks），
+ * 额外给 Markdown 生成的标题和任务项打上 DOM 标记，供折叠、目录、任务勾选使用。
+ * 独立 Marked 实例 + 独立 renderer：不影响全局 marked 的其它渲染入口。
+ */
+export function renderReaderMd(src: string, opts: { interactiveTasks?: boolean } = {}): ReaderRenderResult {
+  const prepared = prepareMarkdownText(src)
+  if (!prepared) return { html: '', taskCount: 0 }
+  let taskCount = 0
+  const reader = new Marked({ async: false, breaks: true, gfm: true })
+  reader.use({
+    extensions: [cjkStrong],
+    renderer: {
+      heading(text, level) {
+        return `<h${level} data-md-heading="1">${text}</h${level}>\n`
+      },
+      listitem(text, task) {
+        return `<li${task ? ' class="task-list-item"' : ''}>${text}</li>\n`
+      },
+      checkbox(checked) {
+        const idx = taskCount++
+        const disabled = opts.interactiveTasks ? '' : ' disabled=""'
+        return `<input type="checkbox" class="task-list-checkbox"${checked ? ' checked=""' : ''}${disabled} data-task-index="${idx}">`
+      },
+    },
+  })
+  const html = reader.parse(prepared) as string
+  return { html: stripCodeZwsp(html), taskCount }
 }

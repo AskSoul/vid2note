@@ -1,0 +1,649 @@
+.video-pane {
+  background: #000;
+  border-radius: 10px;
+  overflow: hidden;
+  /* 控制条尺寸基准：控件用 em 相对此字号缩放，随面板宽度（cqw）同比例变化 */
+  container-type: inline-size;
+  /* #46（2026-12-04）：容器驱动替代「视频比例驱动」——槽宽恒为可用宽、高受 --video-max-h 限制，
+     画面 object-fit: contain 居中（竖版/方版自然出现左右黑边，控制条拿到完整槽宽不再被裁）。
+     2026-12-05 用户反馈：横版视频默认也出现黑边。根因是原式用 100vw 估算高度——
+     左右两栏时 100vw/1.78 远大于实际槽宽，height 恒被 max-height 顶满 → 垂直方向多出黑边。
+     修法按视频比例分档（CSS 无法直接比较变量，用 --is-portrait 开关变量在模板里算好）：
+       · 横版/方版（aspect ≥ 1）：宽 100% + aspect-ratio 自动推高（高度=自身宽/比例），横版严丝合缝无黑边；
+       · 竖版（aspect < 1）：宽 100% + 固定高 cap（原 #46 口径，容器满宽、画面 contain 居中留左右黑边）。 */
+  width: 100%;
+  height: min(var(--video-max-h, calc(100vh - 250px)), calc(100vw / var(--video-aspect, 1.7778)));
+  max-height: var(--video-max-h, calc(100vh - 250px));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+/* 烧字幕画中画的 canvas 流载体：藏在面板内（display:none 的 video 无法进入 PiP） */
+/* 2026-12-05：横版/方版（--is-wide=1）→ 宽 100% + aspect-ratio 推高，画面铺满宽、无左右黑边。
+   ★2026-12-05-2：原式「aspect-ratio + max-height」在拖窄分栏后会让宽度回缩留黑边（620 槽只出 524 画面）。
+   CSS 无法「先占满宽、高度超出就裁左边」——所以改为：高度 = 宽度/比例 与上限取小，
+   宽度恒 100%；若所需高度超上限，则**由父级 slot 滚动/裁切**而不是缩窄画面。 */
+.video-pane.is-wide {
+  width: 100%;
+  /* 用 aspect-ratio 在「高度不受限」时精确推高；受 max-height 限制时由下方 .is-wide-capped 分支接管 */
+  height: auto;
+  aspect-ratio: var(--video-aspect, 1.7778);
+  max-height: var(--video-max-h, calc(100vh - 250px));
+  /* 关键：允许尺寸被 max-height 压缩时不回缩宽度（min-width 锁住槽宽） */
+  min-width: 100%;
+}
+.pip-stream-video {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+/* B 站式控制条：隐藏时光标也隐藏，控制条淡出 */
+.video-pane.controls-hidden {
+  cursor: none;
+}
+.video-pane.controls-hidden .custom-controls,
+.video-pane.controls-hidden .buffering {
+  opacity: 0;
+  pointer-events: none;
+}
+.custom-controls {
+  transition: opacity 0.2s ease;
+}
+/* 学习模式全屏字幕板块的右侧开关图标：显隐跟随控制条 */
+.learn-side-btn {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 7;
+  width: 2.2em;
+  height: 2.2em;
+  font-size: clamp(12px, 1.8cqw, 30px);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.5);
+  color: #d7dbe4;
+  cursor: pointer;
+  transition: opacity 0.2s ease, background 0.15s, color 0.15s;
+}
+.learn-side-btn:hover {
+  background: rgba(0, 0, 0, 0.72);
+  color: #fff;
+}
+.learn-side-btn.on {
+  color: #7ea6ff;
+  background: rgba(126, 166, 255, 0.24);
+}
+.video-pane.controls-hidden .learn-side-btn {
+  opacity: 0;
+  pointer-events: none;
+}
+/* 字幕板块展开：视频让位到板块左侧，不被遮挡（板块与视频共用 --lp-w 宽度） */
+.video-pane.panel-open {
+  --lp-w: min(380px, 46%);
+}
+.video-pane.panel-open video {
+  width: calc(100% - var(--lp-w));
+  height: 100%;
+  object-fit: contain;
+  margin-left: auto;
+  margin-right: var(--lp-w);
+}
+.video-pane.panel-open .custom-controls {
+  /* 控制条跟随视频同步缩小到板块左侧视频区（用户 2026-11-04 需求：进度条与视频对齐并完整显示，
+     全宽时右段被板块盖住；此前曾按另一条真机反馈改为全宽，以本条为准回退）；
+     窄视频区放不下整排按钮，字号略降（cqw 随容器，板块态/手机横屏两列同时受益） */
+  right: var(--lp-w);
+  font-size: clamp(10px, 1.5cqw, 22px);
+}
+.video-pane.panel-open .ctl-row {
+  /* 控制条已缩进视频区，按钮不再需要给板块让位；视频区较窄时换行兜底（bottom 锚定自动向上扩展） */
+  flex-wrap: wrap;
+  row-gap: 0.15em;
+}
+.video-pane.panel-open .time {
+  /* 分屏态视频区收窄，隐藏播放时间进度（2026-11-04 用户指定：板块态收纳次要信息给按钮腾位，
+     播放位置由进度条本身呈现）；清晰度/倍速等功能按钮保留，放不下时由 wrap 换行兜底 */
+  display: none;
+}
+.video-pane.panel-open .subtitle-overlay {
+  right: var(--lp-w); /* 右侧学习面板让位：在剩余宽度内居中（left/right:0+margin auto 方案） */
+  max-width: calc((100% - var(--lp-w)) * 0.96);
+}
+/* ---------- 底部抽屉（竖屏窄屏全屏）：字幕板块从右侧改底部（--lp-h 高度），
+   视频/控制条/字幕叠加整体上移让位；须写在 .panel-open 规则之后以同特异性覆盖 ---------- */
+.video-pane.panel-bottom {
+  --lp-w: 0px; /* 右侧让位清零，视频回满宽 */
+}
+.video-pane.panel-bottom video {
+  width: 100%;
+  height: calc(100% - var(--lp-h, 45vh));
+  margin: 0;
+  object-fit: contain;
+  align-self: flex-start; /* 容器为 flex 居中，矮视频盒必须顶部锚定，否则下半被抽屉盖住 */
+}
+.video-pane.panel-bottom .custom-controls {
+  right: 0;
+  /* 贴抽屉上缘（拖动条已移入抽屉内部顶缘，不再与控制条同位遮挡进度条——上一版抬 22px 让进度条
+     悬空脱离视频底部不美观，2026-11-04 用户反馈）；
+     勿设 width:100%——width 是 content-box，加自身水平 padding 会超出视口，
+     基础规则 left:0/right:0 拉伸已含 padding 对称铺满 */
+  bottom: var(--lp-h, 45vh);
+}
+.video-pane.panel-bottom .subtitle-overlay {
+  left: 50%;
+  max-width: 96%; /* 单行能容纳的 cue 不再被迫换行（2026-11-02 用户反馈），左右各留 2% 防贴边 */
+  /* --sub-bottom 为面板高度百分比，与抽屉的 vh 相加（全屏面板≈100vh，误差个位 px 可接受） */
+  bottom: calc(var(--sub-bottom, 4em) + var(--lp-h, 45vh));
+}
+.video-pane.panel-bottom.controls-hidden .subtitle-overlay {
+  bottom: calc(var(--sub-bottom, 4em) + var(--lp-h, 45vh) - var(--sub-sink, 3em));
+}
+/* LearnPanel 根节点（父级 scoped 可作用于子组件根元素）：改底部抽屉形态 */
+.video-pane.panel-bottom .learn-panel {
+  top: auto;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: var(--lp-h, 45vh);
+  border-left: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+/* 抽屉态标题行让出顶部把手区（拖动条在抽屉内部顶缘 22px，不遮「字幕 N 叿」标题） */
+.video-pane.panel-bottom .learn-panel .lp-head {
+  padding-top: 30px;
+}
+/* 抽屉顶部拖动条：在抽屉内部顶缘（bottom=lp-h-22 往抽屉里缩）——原贴抽屉上缘横跨全宽
+   会盖住控制条进度条（点击失效），抬出又让进度条悬空脱离视频底不美观（两轮用户反馈）；
+   移入抽屉内部后进度条恢复贴视频底，拖动条=抽屉标题上方的把手行（常见抽屉交互） */
+.lp-drag-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(var(--lp-h, 45vh) - 22px);
+  height: 22px;
+  z-index: 21; /* 抽屉(20)之上 */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  cursor: ns-resize;
+}
+.lp-drag-bar::before {
+  content: '';
+  width: 46px;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.38);
+}
+.video-pane video,
+.video-pane audio {
+  width: 100%;
+  height: 100%;
+  outline: none;
+}
+/* #46：容器与视频比例不一致（竖版/方版/窄槽）时画面完整居中，不再被裁掉底部 */
+.video-pane > video {
+  object-fit: contain;
+}
+/* 视频提升独立合成层：Android WebView 播放中的视频重绘会拖累整页合成（真机反馈：起播后页面盖
+   白色透明膜、开小窗后闪烁更频繁），translateZ(0) 把视频隔离到自己的层，镜像规则在其之上覆盖 */
+.video-pane video {
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+/* 镜像画面 */
+.video-pane.mirrored video {
+  transform: scaleX(-1);
+}
+.video-empty {
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+.buffering {
+  position: absolute;
+  top: 12px;
+  right: 14px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #d7dbe4;
+  font-size: 0.92em;
+  padding: 0.3em 0.8em;
+  border-radius: 12px;
+  pointer-events: none;
+  z-index: 6;
+}
+/* 播完重播：居中半透明遮罩 + 重播按钮 */
+.replay-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  z-index: 5;
+}
+/* 播完重播层以「视频画面区」居中：右侧板块打开时视频缩到板块左侧，重播按钮跟着缩进
+   （inset:0 会让它以整个面板居中，视觉上偏向板块——2026-11-04 用户反馈）；底部抽屉形态同理上移 */
+.video-pane.panel-open .replay-overlay {
+  right: var(--lp-w);
+}
+.video-pane.panel-bottom .replay-overlay {
+  bottom: var(--lp-h, 45vh);
+}
+.replay-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4em;
+  color: #fff;
+  font-size: clamp(12px, 1.7cqw, 30px);
+  padding: 0.9em 1.4em;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.55);
+  transition: background 0.15s, transform 0.15s;
+}
+.replay-overlay:hover .replay-btn {
+  background: rgba(0, 0, 0, 0.75);
+  transform: scale(1.05);
+}
+/* AI 字幕叠加：控制条显示时悬于其上；仅贴近进度条时隐藏后下沉（--sub-sink，拖高后固定不动） */
+.subtitle-overlay {
+  position: absolute;
+  /* 居中=left/right:0+margin auto（不能用 left:50%+translateX：绝对定位 shrink-to-fit 的
+     可用宽度=容器宽−left(50%)=50%，气泡永远超不过半宽，手机窄面板长句必换行——真机实测）；
+     width:fit-content 让 preferred width 按 max-content 计算，96% 只是上限 */
+  left: 0;
+  right: 0;
+  margin-inline: auto;
+  width: fit-content;
+  /* 可拖动（2D）：bottom 由 --sub-bottom（拖动后的百分比）覆盖，未拖过用默认 4em；
+     水平由 --sub-dx（面板宽百分比数）平移——保留 left/right:0+auto margin 的满宽收缩机制，
+     再整体 translateX，宽度计算不受拖动位置影响（上一行注释的坑不复发） */
+  bottom: var(--sub-bottom, 4em);
+  transform: translateX(calc(var(--sub-dx, 0) * 1cqw));
+  /* 控制条隐藏时相对当前位置下沉 --sub-sink（默认 3em；拖高后 JS 置 0em=固定不动） */
+  transition: bottom 0.2s ease, transform 0.2s ease;
+  max-width: 96%; /* 单行能容纳的 cue 不再被迫换行，左右各留 2% 防贴边 */
+  padding: 0.35em 0.8em;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  /* 文字大小（设置→常规）：clamp 基准 × --sub-text-scale（1=默认，副行/学习模式叠加元素均随 em 联动） */
+  font-size: calc(clamp(11px, 1.9cqw, 36px) * var(--sub-text-scale, 1));
+  line-height: 1.5;
+  text-align: center;
+  border-radius: 6px;
+  pointer-events: auto;
+  cursor: move;
+  touch-action: none;
+  z-index: 4;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+.subtitle-overlay.dragging {
+  transition: none;
+  cursor: move;
+  user-select: none;
+}
+/* 双语副字幕行（非学习模式）：主字幕下方，字号略小、亮度略暗 */
+.sub-sec {
+  font-size: 0.85em;
+  color: rgba(255, 255, 255, 0.88);
+  margin-top: 2px;
+}
+.video-pane.controls-hidden .subtitle-overlay {
+  /* --sub-sink：贴近进度条=3em（下沉腾出控制条区），拖高后=0em（位置固定，2026-11-15 用户需求） */
+  bottom: calc(var(--sub-bottom, 4em) - var(--sub-sink, 3em));
+}
+/* 学习模式字幕可点击查词；单词 hover 提示可点（光标语义交给拖动：气泡整体 move） */
+.subtitle-overlay.clickable {
+  pointer-events: auto;
+}
+/* 学习模式叠加：外壳透明不再整体成条——竖点菜单/句号/笔记指示独立悬浮，只有字幕文本保留黑条 */
+.subtitle-overlay.learn {
+  text-align: left;
+  background: none;
+  padding: 0;
+  text-shadow: none;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+/* 顶部行：槽位列（1.9em，与竖三点同宽同位）+ 内容——数字/预览与字幕条左缘对齐；尺寸全用 em 随字幕字号缩放（全屏等比放大） */
+.ov-top {
+  display: flex;
+  align-items: center;
+  gap: 0.375em;
+  margin-bottom: 0.25em;
+  min-height: 1.9em;
+}
+.ov-slot {
+  width: 1.9em;
+  height: 1.9em;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 8px;
+  padding: 0;
+  cursor: pointer;
+  line-height: 1;
+  background: none;
+  /* 笔记预览限高 3 行后顶部行变高：图标保持钉在顶部（与竖三点正上方对齐），不随预览垂直居中 */
+  align-self: flex-start;
+}
+.ov-slot-empty {
+  cursor: default;
+  pointer-events: none;
+}
+.ov-note-chip {
+  color: #9fc0ff;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
+}
+.ov-note-chip:hover {
+  background: rgba(0, 0, 0, 0.45);
+  color: #cfe0ff;
+}
+.ov-note-chip .el-icon {
+  font-size: 1em;
+}
+.ov-note-close {
+  color: #9aa3b5;
+}
+.ov-note-close:hover {
+  color: #ff7d7d;
+  background: rgba(0, 0, 0, 0.45);
+}
+.ov-note-close .el-icon {
+  font-size: 0.85em;
+}
+.ov-note-part {
+  font-size: 0.78em;
+  line-height: 1.4;
+  background: rgba(0, 0, 0, 0.55);
+  color: #e3e8f5;
+  padding: 2px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  max-width: 46ch;
+}
+.ov-note-part:hover {
+  background: rgba(126, 166, 255, 0.32);
+  color: #fff;
+}
+/* markdown 渲染内容限高 3 行，超出末尾省略号（-webkit-line-clamp 兼容块级子元素） */
+.ov-note-part .note-md {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+}
+/* 渲染子元素为 v-html 内容，需 :deep；紧凑排版与文稿句行笔记气泡一致 */
+.ov-note-part :deep(p) {
+  margin: 0;
+}
+.ov-note-part :deep(ul),
+.ov-note-part :deep(ol) {
+  margin: 0;
+  padding-left: 1.4em;
+}
+.ov-note-part :deep(h1),
+.ov-note-part :deep(h2),
+.ov-note-part :deep(h3),
+.ov-note-part :deep(h4) {
+  font-size: 1em;
+  font-weight: 600;
+  color: inherit;
+  margin: 2px 0 0;
+}
+.ov-note-part :deep(blockquote) {
+  margin: 2px 0;
+  padding: 0 6px;
+  border-left: 2px solid #7ea6ff;
+}
+.ov-note-part :deep(code) {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 3px;
+  padding: 0 4px;
+  font-size: 0.92em;
+}
+.ov-note-part :deep(pre) {
+  margin: 2px 0;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+.ov-note-part :deep(pre code) {
+  background: none;
+  padding: 0;
+}
+.ov-note-part :deep(a) {
+  color: #9fc0ff;
+  text-decoration: none;
+  pointer-events: none; /* 气泡点击统一进笔记页，避免链接跳走 */
+}
+.ov-note-part :deep(img) {
+  max-width: 100%;
+}
+.ov-note-part :deep(hr) {
+  border: none;
+  border-top: 1px solid rgba(255, 255, 255, 0.2);
+  margin: 3px 0;
+}
+.ov-no {
+  align-self: flex-end;
+  font-size: 0.78em;
+  line-height: 1.1;
+  color: #9fc0ff;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.9);
+}
+.ov-main {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.375em;
+  max-width: 100%;
+}
+/* 竖三点独立悬浮：静止透明（描边阴影保可读），hover 轻底 */
+.ov-main :deep(.menu-btn) {
+  background: none;
+  color: #e3e8f5;
+  opacity: 1;
+  width: 1.9em;
+  height: 1.9em;
+  border-radius: 8px;
+  justify-content: center;
+  align-items: center;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.9));
+}
+.ov-main :deep(.menu-btn:hover) {
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+}
+/* 竖三点 SVG 随字幕字号等比缩放（原固定 14px） */
+.ov-main :deep(.menu-btn svg) {
+  width: 1em;
+  height: 1em;
+}
+/* 字幕文本自己的黑条（学习模式下唯一保留的条）：主副字幕同气泡，文本居中与非学习模式一致 */
+.ov-text-pill {
+  background: rgba(0, 0, 0, 0.6);
+  border-radius: 6px;
+  padding: 0.3em 0.8em;
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+  min-width: 0;
+}
+/* 学习模式副字幕行：主字幕同一气泡内下方，字号略小、亮度略暗（与非学习模式 .sub-sec 一致） */
+.ov-sec {
+  font-size: 0.85em;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.88);
+  margin-top: 2px;
+}
+.w-token {
+  border-radius: 2px;
+  transition: background 0.12s;
+}
+.w-token:hover {
+  background: rgba(91, 140, 255, 0.35);
+}
+/* AB 复读区间：进度条上的高亮带（上下微出血盖住轨道） */
+.seek-ab {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  background: rgba(91, 140, 255, 0.45);
+  border-left: 2px solid var(--v2n-accent, #5b8cff);
+  border-right: 2px solid var(--v2n-accent, #5b8cff);
+  border-radius: 2px;
+  pointer-events: none;
+}
+/* 遮挡板：不透明黑板盖住内嵌字幕，虚线边提示边界 */
+/* 遮挡板舞台：默认铺满面板（与原行为一致）；panel-open 时由 maskStageStyle 按视频显示区定位 */
+.mask-stage {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+.mask-stage .learn-mask {
+  pointer-events: auto;
+}
+.learn-mask {
+  position: absolute;
+  z-index: 4;
+  background: #000;
+  border: 1px dashed rgba(255, 255, 255, 0.4);
+  border-radius: 6px;
+  cursor: move;
+  touch-action: none;
+  user-select: none;
+}
+.mask-resize {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  touch-action: none;
+  background: linear-gradient(135deg, transparent 0 55%, rgba(255, 255, 255, 0.55) 55% 75%, transparent 75%);
+  border-bottom-right-radius: 6px;
+}
+.learn-mask:hover .mask-resize {
+  background: linear-gradient(135deg, transparent 0 45%, rgba(255, 255, 255, 0.8) 45% 70%, transparent 70%);
+}
+/* 触屏：缩放手柄 18px 指尖难点中，放大到 32px */
+@media (hover: none), (pointer: coarse) {
+  .mask-resize {
+    width: 32px;
+    height: 32px;
+  }
+}
+/* 遮挡板小工具钮：仅触屏常显（桌面隐藏，复位=双击、关闭=S 键/控制条按钮） */
+.mask-tools {
+  display: none;
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  gap: 4px;
+}
+@media (hover: none), (pointer: coarse) {
+  .mask-tools {
+    display: flex;
+  }
+}
+.mask-tool {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #e6e9f2;
+  cursor: pointer;
+  padding: 0;
+  font-size: 14px;
+}
+.mask-tool:active {
+  background: rgba(255, 255, 255, 0.32);
+}
+/* 宽屏模式：适度收窄——宽度取 内容区、80vw、视口高度约束 三者最小值（横竖屏统一公式），
+ * 不再铺满全宽；槽位背景透明，视频黑卡圆角居中，两侧为页面底色而非黑边 */
+.video-pane.wide {
+  width: min(100%, 80vw, calc((100vh - 120px) * var(--video-aspect, 1.7778)));
+  aspect-ratio: var(--video-aspect, 1.7778);
+  margin-inline: auto;
+  border-radius: 10px;
+}
+.video-pane.expanded {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  height: 100vh !important; /* fallback：旧浏览器无 dvh */
+  height: 100dvh !important; /* 手机地址栏收展时以动态视口为准 */
+  width: 100vw;
+  border-radius: 0;
+}
+.video-pane:fullscreen {
+  width: 100vw;
+  height: 100vh;
+  border-radius: 0;
+}
+/* 沉浸态（系统全屏/网页全屏）控制条字号上限收紧（2026-11-29 用户反馈：全屏下进度条功能区
+   图标过大，参考 B 站全屏观感）：基准 clamp 上限 26px 在窗宽 ≥~1444px 即触顶，图标链
+   bar-icon 1.2em × CtlIcon 1.3em ≈1.56× → 全屏 svg 图标 ≈40px、播放键 ≈49px；
+   钳到 15px 基准后图标 ≈23px、播放键 ≈28px、时间文字 ≈14px，与 B 站全屏相当；
+   cqw 渐变与 11px 下限保留（小窗仍随窗口变化，手机 mobile-ctl 基准 11px 不受影响）。
+   写在 .panel-open 规则之后：同特异性下覆盖其 22px 上限（板块态在沉浸态下同样收紧） */
+.video-pane:fullscreen .custom-controls,
+.video-pane.expanded .custom-controls {
+  font-size: clamp(11px, 1.8cqw, 15px);
+}
+.video-pane:fullscreen .learn-side-btn,
+.video-pane.expanded .learn-side-btn {
+  font-size: clamp(12px, 1.8cqw, 16px);
+}
+
+/* 手机端（2026-11-14 用户四轮定稿）：进度线贴视频底边=下方板块顶，圆点居中于线、
+   下半（4.5px）溢出盖在下方板块上——面板放开裁切并抬一层（container-type 使面板成为
+   层叠上下文，不抬层溢出的圆点会被下方 sheet 盖住）；桌面无 mobile-ctl 类不受影响 */
+.video-pane.mobile-ctl {
+  overflow: visible;
+  border-radius: 0;
+  z-index: 1;
+}
+/* 手机端恒显细进度条（YouTube 式）：贴视频底缘；控制条隐藏时仍显示。
+   轨道中心距视频底边 1.5px：线底=视频底边（贴住下方板块），12px 圆点居中于线、
+   下半溢出到板块上；条高 12px=触摸高度 */
+.m-seek {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: env(safe-area-inset-bottom, 0px);
+  z-index: 6;
+  height: 12px;
+  display: flex;
+  align-items: center;
+  padding: 0 5px;
+  cursor: pointer;
+  /* 触屏拖进度条时阻止页面滚动（与桌面 seek-wrap 同口径） */
+  touch-action: none;
+}
+.m-seek .seek-track {
+  height: 3px;
+  top: 4.5px; /* 轨道中心 6→1.5px：线贴底边、圆点居中且下半溢出 */
+}

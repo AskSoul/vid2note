@@ -1,5 +1,6 @@
 import { reactive, watch } from 'vue'
 import { migrateLevelDisplay } from '@/utils/level'
+import { normalizeUiLang, setLocale } from '@/i18n'
 
 /**
  * 2026-12-14 设置页瘦身：**「卡片显示难度」总开关与「难度等级」合并为一个「难度显示」下拉**。
@@ -16,6 +17,9 @@ const INITIAL_LEVEL_DISPLAY = localStorage.getItem('v2n_level_unified') === '1'
     : 'off'
 try {
   if (LEGACY_SHOW_LEVEL !== null) localStorage.removeItem('v2n_show_level')
+  // 2026-12-26：工作台固定只显示普通任务，原两个工作台显示开关键清理（服务端旧键忽略，不再同步）
+  localStorage.removeItem('v2n_show_subscribed_tasks')
+  localStorage.removeItem('v2n_show_collection_tasks')
 } catch {
   /* ignore */
 }
@@ -27,6 +31,8 @@ try {
  * - localStorage 写入失败（隐私模式等）静默忽略，仅本次会话生效。
  */
 export const uiPrefs = reactive({
+  /** 系统语言（界面语言）：zh 中文 / en English，默认 zh；本地 + 账号级同步 */
+  uiLang: normalizeUiLang(localStorage.getItem('v2n_ui_lang')),
   showArchived: localStorage.getItem('v2n_show_archived') === '1',
   showGroups: localStorage.getItem('v2n_show_groups') !== '0',
   compact: localStorage.getItem('v2n_compact_mode') === '1',
@@ -83,16 +89,21 @@ export const uiPrefs = reactive({
    *  两端独立、账号级同步；实际按面板形态取（窄屏=手机端口径）。 */
   aiFocusInputDesktop: localStorage.getItem('v2n_ai_focus_input_desktop') !== '0',
   aiFocusInputMobile: localStorage.getItem('v2n_ai_focus_input_mobile') === '1',
+  /** AI 窗口展开/收起动效（2026-12-18 用户需求，默认开）：开=悬浮球→窗口动态展开/收起回悬浮球；关=直接显隐。账号级同步。 */
+  aiPanelAnim: localStorage.getItem('v2n_ai_panel_anim') !== '0',
   /** AI 回复生成中继续发送消息的行为（2026-12-11 用户需求，默认 queue）：
    *  queue=排队，当前回复结束后按顺序逐条发送；guide=引导，立即中断当前回复（已生成内容保留）
    *  并把新消息作为下一轮发送，让模型按新指令继续/调整。账号级同步。 */
   aiStreamSendMode: (localStorage.getItem('v2n_ai_stream_send_mode') === 'guide' ? 'guide' : 'queue') as
     | 'queue'
     | 'guide',
-  /** 显示 AI 回复提示（2026-12-13 用户需求，默认开）：AI 回复生成中，输入区上方显示一行说明
-   *  （「回复生成中：发送会排队，等当前回复结束后按顺序发送」/ 引导模式对应文案）。
-   *  关=不显示这行提示（排队/引导行为本身不变，队列条出现时本来也不显示这行）。账号级同步。 */
-  aiStreamHint: localStorage.getItem('v2n_ai_stream_hint') !== '0',
+  /** AI 操作确认方式（2026-12-20 用户需求：默认 confirm 变更前确认，下拉首项；2026-12-21 起输入框不再展示入口，
+   *  改由输入框左侧「+」面板 → 权限 与设置→常规双向同步）：
+   *  confirm=变更前确认 / auto=自主模式（低风险单任务整理直接执行）/ full=完全访问。账号级同步。 */
+  aiPermMode: (() => {
+    const v = localStorage.getItem('v2n_ai_perm_mode')
+    return (v === 'confirm' || v === 'auto' || v === 'full' ? v : 'confirm') as 'confirm' | 'auto' | 'full'
+  })(),
   /** 进入工作台时自动后台检查订阅动态（2026-12-11 用户需求，默认开）：
    *  开=每次进入工作台，后台检查一次已启用订阅是否有新视频（服务端 10 分钟冷却，
    *  不打断当前操作；有新内容时更新顶栏「订阅」角标）；关=只有进订阅页时才检查。
@@ -101,16 +112,17 @@ export const uiPrefs = reactive({
   /** 显示订阅动态数量（2026-12-15 用户需求，默认开）：工作台顶栏「订阅」旁的未读数量角标；
    *  关=只隐藏数字，订阅页/动态检查/生成流程完全不变。账号级同步。 */
   showFollowBadge: localStorage.getItem('v2n_show_follow_badge') !== '0',
+  /** 离开动态 / 合集后自动标记已查看（2026-12-27 用户需求，默认开）：
+   *  真正进入「动态」tab 或某个合集详情页、列表加载成功后，离开时把本次看到的新视频批量标为已查看；
+   *  关闭后红点保留，只能右键单条或空白处「清理全部红点」手动清。只在页内正常切换/跳转触发，
+   *  关闭/刷新浏览器不触发。账号级同步。 */
+  followAutoView: localStorage.getItem('v2n_follow_auto_view') !== '0',
   /** 分类下拉显示卡片数量（需求 2026-12-05，默认关）：开=每个分类后面显示 (N)，关=只显示分类名 */
   catCounts: localStorage.getItem('v2n_cat_counts') === '1',
-  /** 工作台显示订阅创作者的任务（2026-12-06 用户需求，默认关）：
-   *  关=工作台不显示「已订阅创作者」的视频任务（订阅页/频道页照常可见）；
-   *  开=与普通任务一起显示。**纯显示开关，不动任何数据**——
-   *  分组归属、分类、归档、排序全部原样保留，关了再开回原分组。
-   *  判定口径：video_task.author_id ∈ 当前用户的 creator_subscription.creator_uid。
-   *  为何不用 subscription_video.task_id：那只能覆盖「从订阅页点生成」的任务，
-   *  会漏掉手动粘贴该创作者链接建的任务（实测 5 条 vs 12 条）。 */
-  showSubscribedTasks: localStorage.getItem('v2n_show_subscribed_tasks') === '1',
+  /** 订阅页显示合集里的视频（2026-12-26 用户需求，默认关）：
+   *  关=订阅的合集已包含该视频时，订阅页动态/未读数排除它（避免重复）；
+   *  开=已订阅博主发布的合集视频也显示在订阅页（前提是订阅了该博主）。 */
+  showCollectionInFollow: localStorage.getItem('v2n_show_collection_in_follow') === '1',
   /** 图文视图显示分类标签（需求 2026-12-05-2，默认开）：开=封面右下角显示分类标签，关=不显示。
    *  与「显示难度」（showLevel，默认关）各自独立控制。 */
   showCatTag: localStorage.getItem('v2n_show_cat_tag') !== '0',
@@ -130,9 +142,14 @@ export const uiPrefs = reactive({
    *  自动填入其中的链接（分享文本里的标题/推广语会被过滤）；关闭后点击只聚焦、不读剪贴板，
    *  手动粘贴（Ctrl+V / 长按粘贴）不受影响（仍会自动只保留链接）。账号级同步。 */
   autoPasteLink: localStorage.getItem('v2n_auto_paste_link') !== '0',
+  /** 点击任务卡片标题打开原视频（2026-12-24 用户需求，**默认关**）：
+   *  开=工作台卡片视图中，任务卡片标题渲染为链接，点击新标签打开原视频页面；
+   *  关（默认）=标题为普通文本，不跳转（简洁模式下点标题等同点卡片，打开笔记）。
+   *  账号级同步。 */
+  cardTitleOpenSource: localStorage.getItem('v2n_card_title_open_source') === '1',
   /** 生成时选总结模板（2026-12-08 用户需求，**默认关**）：
    *  开=在「订阅→动态」和「创作者回填历史视频」点「生成」时先弹面板选总结模板；
-   *  关=直接按默认五段模板生成（原行为）。批量生成时弹一次选择、对整批生效。
+   *  关=沿用工作台左侧当前选中的模板生成（没选过=标准总结）。批量生成时弹一次选择、对整批生效。
    *  为什么默认关：订阅/回填是「列表里批量挑」的场景，逐条弹窗会打断节奏；
    *  需要挑模板的用户自己开。 */
   followTemplatePick: localStorage.getItem('v2n_follow_tpl_pick') === '1',
@@ -152,6 +169,9 @@ export const uiPrefs = reactive({
     // 新键未设置过 → 继承旧单键值，避免升级后订阅/频道页显示口径突变
     return localStorage.getItem('v2n_card_time_mode') === 'created' ? 'created' : 'published'
   })(),
+  /** 手机连接弹窗 Tailscale 远程手动地址（#99 2026-12-26）：服务端 uiPrefs 单一数据源（key
+   *  v2n_mobile_tailscale_url），不写 localStorage 副本；仅启动同步/显式保存时更新。 */
+  mobileTailscaleUrl: '',
 })
 
 /** 说话人提示有效状态：直接按设置开关（开源单用户版无买家角色）。
@@ -182,19 +202,23 @@ const PERSIST: [keyof typeof uiPrefs, string][] = [
   ['aiPauseVideo', 'v2n_ai_pause_video'],
   ['aiFocusInputDesktop', 'v2n_ai_focus_input_desktop'],
   ['aiFocusInputMobile', 'v2n_ai_focus_input_mobile'],
+  ['aiPanelAnim', 'v2n_ai_panel_anim'],
   ['aiStreamSendMode', 'v2n_ai_stream_send_mode'],
-  ['aiStreamHint', 'v2n_ai_stream_hint'],
+  ['aiPermMode', 'v2n_ai_perm_mode'],
   ['autoCheckFollow', 'v2n_auto_check_follow'],
   ['showFollowBadge', 'v2n_show_follow_badge'],
+  ['followAutoView', 'v2n_follow_auto_view'],
   ['catCounts', 'v2n_cat_counts'],
-  ['showSubscribedTasks', 'v2n_show_subscribed_tasks'],
+  ['showCollectionInFollow', 'v2n_show_collection_in_follow'],
   ['showCatTag', 'v2n_show_cat_tag'],
   ['workbenchView', 'v2n_workbench_view'],
   ['showFilters', 'v2n_show_filters'],
   ['autoPasteLink', 'v2n_auto_paste_link'],
+  ['cardTitleOpenSource', 'v2n_card_title_open_source'],
   ['followTemplatePick', 'v2n_follow_tpl_pick'],
   ['cardTimeMode', 'v2n_card_time_mode'],
   ['cardTimeModeFollow', 'v2n_card_time_mode_follow'],
+  ['uiLang', 'v2n_ui_lang'],
 ]
 /* ---------- 界面偏好账号级同步（2026-12-06）：手机端与电脑端共用同一份设置 ----------
  * 时序很关键（踩过的坑都在这里）：
@@ -300,6 +324,36 @@ export async function syncUiPrefsFromServer(): Promise<boolean> {
     return false
   }
 }
+
+/** 保存/清除 Tailscale 手动地址（#99）：写服务端 uiPrefs（null=删除恢复未配置），成功后更新 store */
+export async function saveMobileTailscaleUrl(url: string | null): Promise<void> {
+  const { saveUiPrefs } = await import('@/api/settings')
+  await saveUiPrefs({ v2n_mobile_tailscale_url: url })
+  uiPrefs.mobileTailscaleUrl = url || ''
+}
+
+/** 从服务端 uiPrefs 拉取 Tailscale 手动地址（#99）：服务端为单一数据源，不落 localStorage 副本 */
+export async function loadMobileTailscaleUrl(): Promise<void> {
+  try {
+    const { getUiPrefs } = await import('@/api/settings')
+    const all = await getUiPrefs()
+    const v = all?.['v2n_mobile_tailscale_url']
+    uiPrefs.mobileTailscaleUrl = typeof v === 'string' ? v : ''
+  } catch {
+    /* 拉取失败保持当前值（后端不可达时仍可用局域网） */
+  }
+}
+
+// 系统语言单一来源：uiLang 变化即同步 vue-i18n locale / Element Plus locale / <html lang>（非法值归一 zh）
+watch(
+  () => uiPrefs.uiLang,
+  (v) => {
+    const lang = normalizeUiLang(v)
+    if (lang !== v) uiPrefs.uiLang = lang
+    setLocale(lang)
+  },
+  { immediate: true },
+)
 
 for (const [k, key] of PERSIST) {
   watch(

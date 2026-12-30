@@ -4,6 +4,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vid2note.asr.Cue;
 import com.vid2note.common.util.AtomicFiles;
+import com.vid2note.common.util.StripedLocks;
 import com.vid2note.learn.dto.DictVO;
 import com.vid2note.pipeline.TranscribeStep;
 import com.vid2note.task.TaskArtifact;
@@ -55,8 +56,8 @@ public class SentIpaService {
     private final DictLibraryService dictLibraryService;
     private final ObjectMapper om;
     private final ConcurrentHashMap<Long, CacheEntry> cache = new ConcurrentHashMap<>();
-    /** 生成互斥（同任务并发首请求只生成一次） */
-    private final ConcurrentHashMap<Long, Object> genLocks = new ConcurrentHashMap<>();
+    /** 生成互斥（同任务并发首请求只生成一次；固定条带锁不随任务数增长） */
+    private final StripedLocks genLocks = new StripedLocks(64);
 
     public SentIpaService(TaskService taskService, VocabService vocabService,
                           DictLibraryService dictLibraryService, ObjectMapper om) {
@@ -70,7 +71,7 @@ public class SentIpaService {
     public IpaVO ipaOf(long taskId) {
         List<IpaLine> lines = linesOf(taskId);
         if (lines.isEmpty()) {
-            synchronized (genLocks.computeIfAbsent(taskId, k -> new Object())) {
+            synchronized (genLocks.of(taskId)) {
                 lines = linesOf(taskId); // 双检：等锁期间另一线程可能已生成
                 if (lines.isEmpty()) {
                     lines = generate(taskId);

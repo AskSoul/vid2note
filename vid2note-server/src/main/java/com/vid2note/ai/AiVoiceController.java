@@ -31,7 +31,7 @@ import java.util.stream.Collectors;
  *
  * <p>设计要点：
  * <ul>
- *   <li>**复用已有的 ASR 供应商卡**（设置 → 语音识别）：不新增配置项、不新增计费通道，
+ *   <li>**复用已有的 ASR 供应商卡**（设置 → 供应商）：不新增配置项、不新增计费通道，
  *       用户在语音识别页配过的卡（火山/百炼/OpenAI 兼容/Groq…）直接可用；</li>
  *   <li>**内置本地 FunASR 不走这里**（它绑定流水线的长音频文件路径与任务上下文，
  *       为一段几秒的语音拉起本地引擎不划算）——本地卡时明确报错，引导用户配一张云卡；</li>
@@ -82,11 +82,11 @@ public class AiVoiceController {
         // 启用中的 ASR 卡（与流水线同口径：用户启用卡 → 平台卡回退）
         UserProvider p = providerService.active(user.id(), ProviderService.KIND_ASR);
         if (p == null) {
-            throw new BizException("未配置语音识别供应商，请先在 设置 → 语音识别 里添加并启用一张云 ASR 卡");
+            throw new BizException("未配置语音识别供应商，请先在 设置 → 供应商 里添加并启用一张云 ASR 卡");
         }
         if (ProviderService.PRESET_LOCAL.equals(p.getPreset())) {
             throw new BizException("当前启用的是「内置本地引擎」，它只用于长音频转写，不支持语音输入。"
-                    + "请在 设置 → 语音识别 里启用一张云 ASR 卡（如火山豆包 / 百炼 / 硅基流动）。");
+                    + "请在 设置 → 供应商 里启用一张云 ASR 卡（如火山豆包 / 百炼 / 硅基流动）。");
         }
         TaskContext.CloudAsr cfg = providerService.cloudAsrOf(p);
         if (cfg == null) {

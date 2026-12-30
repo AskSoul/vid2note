@@ -1,13 +1,15 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getNote, stageBatchArtifacts, buildTaskPdf } from '@/api/tasks'
 import { listSentFavs, listSentNotes, getSubtitleI18n, translateSubtitle } from '@/api/learn'
-import { dlPrefs, DOWNLOAD_KINDS } from '@/stores/dlPrefs'
+import { dlPrefs, DOWNLOAD_KINDS, type DocFmt, type MapFormat } from '@/stores/dlPrefs'
+import { learnPrefs, loadLearnPrefs } from '@/stores/learnPrefs'
+import { effectiveSecondLang, pickMapTranslation, pickSummaryTranslation } from '@/utils/translationUi'
 import { subPrefs } from '@/stores/subPrefs'
 import { speakerHintsOn } from '@/stores/uiPrefs'
-import { useAuthStore } from '@/stores/auth'
 import { groupSentences } from '@/utils/transcript'
 import type { Sentence } from '@/utils/transcript'
 import { buildArticleTxt, buildBilingualSrt, buildNoteMarkdown, buildSentSecMap, buildTranscriptTxt } from '@/utils/downloadContent'
@@ -15,7 +17,7 @@ import { markdownToDocxBlob, textLinesToDocxBlob } from '@/utils/downloadDocx'
 import { renderMindmapBlob } from '@/utils/mindmapExport'
 import { hasMultipleSpeakers } from '@/utils/speaker'
 import { withBack } from '@/utils/nav'
-import type { Cue, NoteVO } from '@/api/types'
+import type { Cue, NoteVO, TranslateLang } from '@/api/types'
 import ExportPdfDialog from '@/components/player/ExportPdfDialog.vue'
 
 /**
@@ -43,7 +45,6 @@ const emit = defineEmits<{ (e: 'update:modelValue', v: boolean): void; (e: 'done
 
 const router = useRouter()
 const route = useRoute()
-const auth = useAuthStore()
 
 const visible = computed({
   get: () => props.modelValue,
@@ -71,13 +72,13 @@ const someSelected = computed(() => dlg.kinds.length > 0 && !allSelected.value)
 
 const scopeText = computed(() => {
   const n = props.tasks.length
-  return props.rootGroup ? `将下载选中的 ${n} 篇笔记（含分组内归档路径）` : `将下载选中的 ${n} 篇笔记`
+  return props.rootGroup ? tr('ui.64fc22d1', [n]) : tr('ui.8ab71c47', [n])
 })
 
 const layoutHint = computed(() =>
   dlg.layout === 'video'
-    ? '以当前层级为根目录：层级内笔记直接在根，分组内笔记位于「分组/子分组/笔记文件夹」'
-    : '所选类型各一个顶层文件夹（文稿/文章/字幕/总结/随记/音频/视频/思维导图/字幕PDF），类型文件夹内以当前层级为根按「分组/子分组」归位',
+    ? tr('ui.d9cd0e0c')
+    : tr('ui.f824bc4c'),
 )
 const biHint = computed(
   () =>
@@ -95,7 +96,7 @@ function blobToBase64(blob: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const r = new FileReader()
     r.onload = () => resolve(String(r.result).slice(String(r.result).indexOf(',') + 1))
-    r.onerror = () => reject(new Error('读取数据失败'))
+    r.onerror = () => reject(new Error(tr('ui.baa7520c')))
     r.readAsDataURL(blob)
   })
 }
@@ -149,7 +150,7 @@ async function generateTaskPdf(note: NoteVO): Promise<Blob> {
   }
   if (dlPrefs.pdfBilingual) await ensureTranslation(note.taskId)
   pdfGen.taskId = note.taskId
-  pdfGen.title = note.title || '视频笔记'
+  pdfGen.title = note.title || tr('ui.cec2706e')
   pdfGen.coverUrl = note.coverUrl
   pdfGen.sourceUrl = note.sourceUrl
   pdfGen.sentences = groupSentences(note.cues)
@@ -169,7 +170,7 @@ async function confirm() {
   const kinds = [...dlg.kinds]
   if (!targets.length || !kinds.length || dlg.busy) return
   if (targets.length > 500) {
-    ElMessage.warning('单次最多下载 500 个任务，请减少选中范围')
+    ElMessage.warning(tr('ui.997cac2e'))
     return
   }
   const docFmt = dlPrefs.docFmt
@@ -186,14 +187,14 @@ async function confirm() {
       const items: { taskId: number; kind: string; data: string; fmt?: string }[] = []
       const failed: string[] = []
       for (let i = 0; i < targets.length; i++) {
-        dlg.progress = `正在生成内容 ${i + 1}/${targets.length}…`
+        dlg.progress = tr('ui.fa016146', [i + 1, targets.length])
         try {
           const note = await getNote(targets[i].id)
           const sents = groupSentences(note.cues)
           let secMap: Map<number, string> | null = null
           let trans: Cue[] | null = null
           if (biTxt || biArticle || biSrt) {
-            dlg.progress = `正在获取译文 ${i + 1}/${targets.length}…`
+            dlg.progress = tr('ui.30bdddd7', [i + 1, targets.length])
             const r = await ensureTranslation(note.taskId)
             trans = r.trans
             if (trans) secMap = buildSentSecMap(note.cues, sents, trans)
@@ -212,13 +213,8 @@ async function confirm() {
             }
           }
           if (kinds.includes('md')) {
-            const md = buildNoteMarkdown(note.title || '', note.summaryMd || '', dlPrefs.mdKeepTs)
-            if (md.trim()) {
-              const blob = docFmt === 'docx'
-                ? await markdownToDocxBlob(md)
-                : new Blob([md], { type: 'text/markdown;charset=utf-8' })
-              items.push({ taskId: note.taskId, kind: 'md', data: await blobToBase64(blob), fmt: docFmt === 'docx' ? 'docx' : undefined })
-            }
+            const it = await mdItemFor(note, docFmt)
+            if (it) items.push(it)
           }
           if (kinds.includes('article')) {
             const text = buildArticleTxt(note.cues, {
@@ -240,15 +236,12 @@ async function confirm() {
               : new Blob([text], { type: 'text/plain;charset=utf-8' })
             items.push({ taskId: note.taskId, kind: 'srt', data: await blobToBase64(blob), fmt: docFmt === 'docx' ? 'docx' : undefined })
           }
-          if (kinds.includes('map') && note.mapTree) {
-            items.push({
-              taskId: note.taskId,
-              kind: mapFmt === 'png' ? 'map' : 'mapSvg',
-              data: await blobToBase64(await renderMindmapBlob(note.mapTree, mapFmt)),
-            })
+          if (kinds.includes('map')) {
+            const it = await mapItemFor(note, mapFmt)
+            if (it) items.push(it)
           }
           if (kinds.includes('pdf')) {
-            dlg.progress = `正在生成字幕 PDF ${i + 1}/${targets.length}…`
+            dlg.progress = tr('ui.373e7ebb', [i + 1, targets.length])
             items.push({ taskId: note.taskId, kind: 'pdf', data: await blobToBase64(await generateTaskPdf(note)) })
           }
         } catch (e) {
@@ -258,7 +251,7 @@ async function confirm() {
       }
       dlg.progress = ''
       if (items.length) await stageBatchArtifacts(items)
-      if (failed.length) ElMessage.warning(`${failed.length} 个任务内容生成失败已跳过：${failed.join('、')}`)
+      if (failed.length) ElMessage.warning(tr('ui.7454e9b3', [failed.length, failed.join(tr('common.listSep'))]))
       const backendOnly = stageSrt && docFmt !== 'docx' ? ['srt'] : []
       if (!items.length && kinds.every((k) => stagedKinds.includes(k) && !backendOnly.includes(k))) return
     }
@@ -271,9 +264,46 @@ async function confirm() {
     a.click()
     visible.value = false
     emit('done')
-    ElMessage.success(`已开始打包下载 ${targets.length} 个任务（合并为一个 ZIP，产物缺失自动跳过）`)
+    ElMessage.success(tr('ui.5a07aaf1', [targets.length]))
   } finally {
     dlg.busy = false
+  }
+}
+
+function batchSecondLang(note: NoteVO): string {
+  return effectiveSecondLang(
+    learnPrefs.nativeLang as TranslateLang,
+    learnPrefs.secondLang as TranslateLang,
+    note.translation?.lang,
+  )
+}
+
+/** 单任务总结 Markdown 产物（#105/#113：批量无单任务视图上下文，译文优先第一语言 > 实际第二语言，无译文回退原文） */
+async function mdItemFor(note: NoteVO, docFmt: DocFmt) {
+  if (!learnPrefs.loaded) await loadLearnPrefs()
+  const picked = dlPrefs.mdTrans
+    ? pickSummaryTranslation(note.translation, undefined, learnPrefs.nativeLang, batchSecondLang(note))
+    : null
+  const mdSrc = picked ? picked.text : (note.summaryMd || '')
+  const md = buildNoteMarkdown(note.title || '', mdSrc, dlPrefs.mdKeepTs)
+  if (!md.trim()) return null
+  const blob = docFmt === 'docx'
+    ? await markdownToDocxBlob(md)
+    : new Blob([md], { type: 'text/markdown;charset=utf-8' })
+  return { taskId: note.taskId, kind: 'md', data: await blobToBase64(blob), fmt: docFmt === 'docx' ? 'docx' : undefined }
+}
+
+async function mapItemFor(note: NoteVO, mapFmt: MapFormat) {
+  if (!learnPrefs.loaded) await loadLearnPrefs()
+  const picked = dlPrefs.mapTrans
+    ? pickMapTranslation(note.translation, undefined, learnPrefs.nativeLang, batchSecondLang(note))
+    : null
+  const tree = picked ? picked.tree : note.mapTree
+  if (!tree) return null
+  return {
+    taskId: note.taskId,
+    kind: mapFmt === 'png' ? 'map' : 'mapSvg',
+    data: await blobToBase64(await renderMindmapBlob(tree, mapFmt)),
   }
 }
 
@@ -286,71 +316,79 @@ function openDlSettings() {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="批量下载" width="460px" append-to-body :persistent="false">
+  <el-dialog v-model="visible" :title="$t('ui.9009e3d3')" width="460px" append-to-body :persistent="false">
     <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap">
       <el-checkbox
         style="margin-right: 4px"
         :model-value="allSelected"
         :indeterminate="someSelected"
         @change="toggleAll"
-      >全选</el-checkbox>
+      >{{ $t('ui.98d94301') }}</el-checkbox>
       <el-checkbox-group v-model="dlg.kinds">
         <el-checkbox v-for="k in DOWNLOAD_KINDS" :key="k.key" :value="k.key">{{ k.label }}</el-checkbox>
       </el-checkbox-group>
     </div>
     <div style="display: flex; align-items: center; gap: 10px; margin-top: 12px; flex-wrap: wrap">
-      <span class="muted" style="font-size: 12px">文件夹组织</span>
+      <span class="muted" style="font-size: 12px">{{ $t('ui.92d6c1bb') }}</span>
       <el-radio-group v-model="dlg.layout" size="small">
-        <el-radio-button value="video">按视频分类</el-radio-button>
-        <el-radio-button value="kind">按文件类型分类</el-radio-button>
+        <el-radio-button value="video">{{ $t('ui.dd1d0f56') }}</el-radio-button>
+        <el-radio-button value="kind">{{ $t('ui.fe26e2e4') }}</el-radio-button>
       </el-radio-group>
     </div>
     <!-- 下载设置折叠面板：与设置→下载设置同一份 dlPrefs（改动即时生效并落盘）；按已勾选类型显示对应设置项 -->
     <el-collapse class="dl-set-collapse">
       <el-collapse-item name="set">
-        <template #title><span class="dl-set-title">下载设置</span></template>
+        <template #title><span class="dl-set-title">{{ $t('ui.3770aa32') }}</span></template>
         <template v-if="dlg.kinds.includes('txt')">
           <div class="dl-set-row">
-            <span>文稿双语</span>
+            <span>{{ $t('ui.e83a48c0') }}</span>
             <el-switch v-model="dlPrefs.biTxt" />
           </div>
           <div class="dl-set-row">
-            <span>文稿带时间戳</span>
+            <span>{{ $t('ui.d9caac06') }}</span>
             <el-switch v-model="dlPrefs.txtTs" />
           </div>
           <div class="dl-set-row">
-            <span>说话人前缀</span>
+            <span>{{ $t('ui.cde5dfd7') }}</span>
             <el-switch v-model="dlPrefs.txtSpk" />
           </div>
         </template>
         <div v-if="dlg.kinds.includes('article')" class="dl-set-row">
-          <span>文章双语</span>
+          <span>{{ $t('ui.52294683') }}</span>
           <el-switch v-model="dlPrefs.biArticle" />
         </div>
         <div v-if="dlg.kinds.includes('srt')" class="dl-set-row">
-          <span>字幕双语</span>
+          <span>{{ $t('ui.e693a292') }}</span>
           <el-switch v-model="dlPrefs.biSrt" />
         </div>
         <div v-if="dlg.kinds.includes('md')" class="dl-set-row">
-          <span>总结保留时间戳</span>
+          <span>{{ $t('ui.c8381b10') }}</span>
           <el-switch v-model="dlPrefs.mdKeepTs" />
         </div>
+        <div v-if="dlg.kinds.includes('md')" class="dl-set-row">
+          <span>{{ $t('ui.9c8cc335') }}</span>
+          <el-switch v-model="dlPrefs.mdTrans" />
+        </div>
+        <div v-if="dlg.kinds.includes('map')" class="dl-set-row">
+          <span>{{ $t('ui.8f806af9') }}</span>
+          <el-switch v-model="dlPrefs.mapTrans" />
+        </div>
         <div v-if="DOC_KINDS.some((k) => dlg.kinds.includes(k))" class="dl-set-row">
-          <span>文档格式</span>
+          <span>{{ $t('ui.3dedebb5') }}</span>
           <el-radio-group v-model="dlPrefs.docFmt" size="small">
-            <el-radio-button value="txt">原生</el-radio-button>
+            <el-radio-button value="txt">{{ $t('ui.c4cbfe3f') }}</el-radio-button>
             <el-radio-button value="docx">Word</el-radio-button>
           </el-radio-group>
         </div>
         <div v-if="dlg.kinds.includes('map')" class="dl-set-row">
-          <span>导图格式</span>
+          <span>{{ $t('ui.1378f5a1') }}</span>
           <el-radio-group v-model="dlPrefs.mapFmt" size="small">
             <el-radio-button value="png">PNG</el-radio-button>
             <el-radio-button value="svg">SVG</el-radio-button>
           </el-radio-group>
         </div>
         <div v-if="dlg.kinds.includes('video')" class="dl-set-row">
-          <span>视频清晰度</span>
+          <span>{{ $t('ui.bdd3e47c') }}</span>
           <el-select v-model="dlPrefs.videoQ" size="small" style="width: 96px">
             <el-option label="1080P" :value="1080" />
             <el-option label="720P" :value="720" />
@@ -359,7 +397,7 @@ function openDlSettings() {
           </el-select>
         </div>
         <div v-if="dlg.kinds.includes('video')" class="dl-set-row">
-          <span>视频容器</span>
+          <span>{{ $t('ui.3fa9dd5f') }}</span>
           <el-radio-group v-model="dlPrefs.videoFmt" size="small">
             <el-radio-button value="mp4">MP4</el-radio-button>
             <el-radio-button value="mkv">MKV</el-radio-button>
@@ -367,39 +405,39 @@ function openDlSettings() {
           </el-radio-group>
         </div>
         <div v-if="dlg.kinds.includes('audio')" class="dl-set-row">
-          <span>音频格式</span>
+          <span>{{ $t('ui.4d415364') }}</span>
           <el-radio-group v-model="dlPrefs.audioFmt" size="small">
-            <el-radio-button value="source">原样</el-radio-button>
+            <el-radio-button value="source">{{ $t('ui.f140981f') }}</el-radio-button>
             <el-radio-button value="m4a">M4A</el-radio-button>
             <el-radio-button value="mp3">MP3</el-radio-button>
             <el-radio-button value="wav">WAV</el-radio-button>
           </el-radio-group>
         </div>
         <div v-if="dlg.kinds.includes('pdf')" class="dl-set-note">
-          字幕 PDF 的样式与导出范围在 设置→下载设置（或导出窗口）调整。
+          {{ $t('ui.23b0157a') }}
         </div>
       </el-collapse-item>
     </el-collapse>
     <div class="muted" style="font-size: 12px; line-height: 1.8; margin-top: 8px">
-      {{ scopeText }}，打包为一个 ZIP（产物缺失自动跳过，分组文件夹始终保留）。{{ layoutHint }}。<template
+      {{ scopeText }}{{ $t('ui.6a6cfc3c') }}{{ layoutHint }}{{ $t('common.punct.period') }}<template
         v-if="biHint"
-      >双语输出已开启：勾选类型的双语部分逐句附带译文，未翻译的任务会先在线翻译，耗时明显增加。</template><template
+      >{{ $t('ui.0836e663') }}</template><template
         v-if="dlg.kinds.includes('video')"
-      >视频为在线合流下载、逐个串行，体积大耗时较长。</template><template v-if="dlg.kinds.includes('pdf')"
-      >字幕 PDF 按「下载设置」中最近保存的样式逐个生成，较慢。</template><template v-if="dlg.kinds.includes('audio') && dlPrefs.audioFmt === 'mp3'"
-      >音频按「音频格式」从源流转码（原样=直出源文件，最快；其余逐个转码，较慢）。</template><template v-if="DOC_KINDS.some((k) => dlg.kinds.includes(k)) && dlPrefs.docFmt === 'docx'"
-      >Word 文档由浏览器逐个生成后打包。</template>
+      >{{ $t('ui.748c4764') }}</template><template v-if="dlg.kinds.includes('pdf')"
+      >{{ $t('ui.18a6cce9') }}</template><template v-if="dlg.kinds.includes('audio') && dlPrefs.audioFmt === 'mp3'"
+      >{{ $t('ui.0f737e17') }}</template><template v-if="DOC_KINDS.some((k) => dlg.kinds.includes(k)) && dlPrefs.docFmt === 'docx'"
+      >{{ $t('ui.5210617d') }}</template>
     </div>
     <div v-if="dlg.progress" style="margin-top: 8px; color: var(--el-color-primary); font-size: 13px">
       {{ dlg.progress }}
     </div>
     <template #footer>
       <div style="display: flex; align-items: center; justify-content: space-between; width: 100%">
-        <el-button text type="primary" size="small" @click="openDlSettings">下载设置…</el-button>
+        <el-button text type="primary" size="small" @click="openDlSettings">{{ $t('ui.cdcd2508') }}</el-button>
         <span>
-          <el-button @click="visible = false">取消</el-button>
+          <el-button @click="visible = false">{{ $t('ui.f2dd4d01') }}</el-button>
           <el-button type="primary" :loading="dlg.busy" :disabled="!dlg.kinds.length || !tasks.length" @click="confirm">
-            开始下载
+            {{ $t('ui.5a63f222') }}
           </el-button>
         </span>
       </div>

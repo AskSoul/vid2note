@@ -47,13 +47,15 @@ public class LocalMediaService {
 
     private final SettingsService settingsService;
     private final TaskService taskService;
+    private final TaskGroupService taskGroupService;
     /** 便携版（Windows 原生进程）直接用本机 Windows 路径，不走容器 /mnt/d 映射 */
     private final boolean portable;
 
-    public LocalMediaService(SettingsService settingsService, TaskService taskService,
+    public LocalMediaService(SettingsService settingsService, TaskService taskService, TaskGroupService taskGroupService,
                              PortableCapabilities caps) {
         this.settingsService = settingsService;
         this.taskService = taskService;
+        this.taskGroupService = taskGroupService;
         this.portable = caps.isPortable();
     }
 
@@ -197,7 +199,7 @@ public class LocalMediaService {
             fileKey.put(f, key);
         }
         LinkedHashMap<String, Long> groupIds =
-                taskService.ensureFolderGroups(user, req.groupId(), folderPaths);
+                taskGroupService.ensureFolderGroups(user, req.groupId(), folderPaths);
 
         List<TaskVO> out = new ArrayList<>();
         for (Path f : files) {
@@ -261,7 +263,7 @@ public class LocalMediaService {
             // 便携版直接运行在 Windows 上：原生路径即可，不再映射 /mnt/<drive>
             try {
                 return Path.of(windowsPath).toAbsolutePath().normalize();
-            } catch (Exception e) {
+            } catch (Exception e) { /* 非本机 Windows 路径返回 null */
                 return null;
             }
         }
@@ -311,7 +313,7 @@ public class LocalMediaService {
         if (out.isEmpty()) {
             throw new BizException(portable
                     ? "媒体库目录无效或不可访问，请在 设置 中调整本地媒体库目录"
-                    : "媒体库目录未挂载到容器（当前仅挂载 D 盘），请在 设置 → 大模型 调整目录");
+                    : "媒体库目录未挂载到容器（当前仅挂载 D 盘），请在 设置 → 下载设置 调整目录");
         }
         return out;
     }

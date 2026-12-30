@@ -43,6 +43,8 @@ public class SubscriptionVideo {
     private String state;
     /** 用户点「生成」后创建的任务 id */
     private Long taskId;
+    /** 已查看时间（仅 state='new' 有效；NULL=未读，非 NULL=已查看但仍留在 new 列表） */
+    private LocalDateTime viewedAt;
     /** 标题已按视频页原始标题校正（#86，仅 YouTube 用）：0=还是频道列表给的（可能是 UP 主另配的英文版、或被截断） */
     private Integer titleVerified;
     /** 最近一次校正标题的尝试时间（#86）：NULL=从未尝试 */
@@ -70,6 +72,8 @@ public class SubscriptionVideo {
     public void setState(String state) { this.state = state; }
     public Long getTaskId() { return taskId; }
     public void setTaskId(Long taskId) { this.taskId = taskId; }
+    public LocalDateTime getViewedAt() { return viewedAt; }
+    public void setViewedAt(LocalDateTime viewedAt) { this.viewedAt = viewedAt; }
     public Integer getTitleVerified() { return titleVerified; }
     public void setTitleVerified(Integer titleVerified) { this.titleVerified = titleVerified; }
     public LocalDateTime getTitleTriedAt() { return titleTriedAt; }

@@ -50,9 +50,11 @@ public class HistoryController {
                             Double deltaSeconds, Boolean fresh) {
     }
 
-    /** 历史行 VO（title=display_title 优先；coverUrl=远程平台封面原值，前端走 cover-proxy） */
+    /** 历史行 VO（title=display_title 优先；coverUrl=远程平台封面原值，前端走 cover-proxy；
+     *  authorName/platform=任务作者与来源平台（2026-12-17 历史页参考图二改版：作者行/来源展示）） */
     public record HistoryItemVO(long taskId, String title, String coverUrl, Double duration,
-                                Double position, LocalDateTime watchedAt, String device) {
+                                Double position, LocalDateTime watchedAt, String device,
+                                String authorName, String platform) {
     }
 
     /** 上报观看进度：upsert（同用户同任务唯一，更新 position/duration/device/watched_at） */
@@ -120,7 +122,9 @@ public class HistoryController {
                     t == null ? null : t.getCoverUrl(),
                     h.getDurationSeconds() != null ? h.getDurationSeconds()
                             : (t == null || t.getDuration() == null ? null : t.getDuration().doubleValue()),
-                    h.getPositionSeconds(), h.getWatchedAt(), h.getDevice()));
+                    h.getPositionSeconds(), h.getWatchedAt(), h.getDevice(),
+                    t == null ? null : t.getAuthorName(),
+                    t == null ? null : t.getPlatform()));
         }
         return Result.ok(new PageVO(items, p.getCurrent(), p.getPages(), p.getTotal()));
     }

@@ -111,7 +111,7 @@ public class SubtitleStep implements PipelineStep {
         YtDlpClient.CaptionProbe probe;
         try {
             probe = bilibiliClient.probeCaptions(url, cookie, bias);
-        } catch (Exception e) {
+        } catch (Exception e) { log.debug("平台字幕检测失败，改走语音转写: {}", e.getClass().getSimpleName());
             ctx.ops().progress(2, "平台字幕检测失败，将走语音转写");
             return;
         }

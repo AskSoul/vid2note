@@ -1,5 +1,6 @@
 package com.vid2note.pipeline;
 
+import com.vid2note.task.TaskRegenSupport;
 import com.vid2note.task.TaskService;
 import com.vid2note.task.TaskStatus;
 import com.vid2note.task.VideoTask;
@@ -35,12 +36,6 @@ public class PipelineExecutor {
     private final com.vid2note.learn.SubtitleI18nService subtitleI18nService;
     private final List<PipelineStep> steps;
     private final Map<Long, AtomicBoolean> cancels = new ConcurrentHashMap<>();
-    /** 重新生成登记的一次性开关（requestRegen 写入，下次该任务的流水线运行消费即清） */
-    private final Map<Long, RegenFlags> regenFlags = new ConcurrentHashMap<>();
-
-    /** 重新生成的强制开关：forceSummary=总结无视「仅生成文稿」；forceAsr=文稿强制语音识别；forceChunks=词块标注无视生成开关 */
-    public record RegenFlags(boolean forceSummary, boolean forceAsr, boolean forceChunks) {
-    }
 
     public PipelineExecutor(@Qualifier("pipelinePool") ThreadPoolTaskExecutor pool,
                             TaskService taskService, SettingsService settingsService,
@@ -53,11 +48,6 @@ public class PipelineExecutor {
         this.providerService = providerService;
         this.subtitleI18nService = subtitleI18nService;
         this.steps = steps;
-    }
-
-    /** 重新生成请求登记（任务入队时调用，流水线实际运行时生效） */
-    public void requestRegen(long taskId, boolean forceSummary, boolean forceAsr, boolean forceChunks) {
-        regenFlags.put(taskId, new RegenFlags(forceSummary, forceAsr, forceChunks));
     }
 
     public void submit(long taskId) {
@@ -99,61 +89,61 @@ public class PipelineExecutor {
         return cancels.containsKey(taskId);
     }
 
-    private void run(long taskId, AtomicBoolean cancel) {
-        VideoTask task = taskService.getTaskEntity(taskId);
-        if (task == null) {
-            return;
+    /**
+     * 组装各平台用户 Cookie（只放已配置的非空值；未配置平台不发 Cookie，防泄漏）。
+     * 2026-12-28 从 run 抽出（run 原 89 行/复杂度 26 超出函数阈值，行为不变）。
+     */
+    private java.util.Map<String, String> platformCookiesOf(UserSetting setting) {
+        java.util.Map<String, String> cookies = new java.util.HashMap<>();
+        if (setting == null) {
+            return cookies;
         }
-        UserSetting setting = settingsService.loadSetting(task.getUserId());
-        // 各平台用户 Cookie 只发往对应站点（2026-11-09 扩展 Twitter/Instagram/Facebook；
-        // 未配置平台不进 Map，generic 等未知站点不携带任何 Cookie）
-        java.util.Map<String, String> platformCookies = new java.util.HashMap<>();
-        if (setting != null) {
-            String bilibiliCookie = settingsService.decryptCookie(setting);
-            if (bilibiliCookie != null) {
-                platformCookies.put(com.vid2note.common.util.Platforms.BILIBILI, bilibiliCookie);
-            }
-            String douyinCookie = settingsService.decryptDouyinCookie(setting);
-            if (douyinCookie != null) {
-                platformCookies.put(com.vid2note.common.util.Platforms.DOUYIN, douyinCookie);
-            }
-            String youtubeCookie = settingsService.decryptYoutubeCookie(setting);
-            if (youtubeCookie != null) {
-                platformCookies.put(com.vid2note.common.util.Platforms.YOUTUBE, youtubeCookie);
-            }
-            String twitterCookie = settingsService.decryptTwitterCookie(setting);
-            if (twitterCookie != null) {
-                platformCookies.put(com.vid2note.common.util.Platforms.TWITTER, twitterCookie);
-            }
-            String instagramCookie = settingsService.decryptInstagramCookie(setting);
-            if (instagramCookie != null) {
-                platformCookies.put(com.vid2note.common.util.Platforms.INSTAGRAM, instagramCookie);
-            }
-            String facebookCookie = settingsService.decryptFacebookCookie(setting);
-            if (facebookCookie != null) {
-                platformCookies.put(com.vid2note.common.util.Platforms.FACEBOOK, facebookCookie);
-            }
-        }
+        putCookie(cookies, com.vid2note.common.util.Platforms.BILIBILI, settingsService.decryptCookie(setting));
+        putCookie(cookies, com.vid2note.common.util.Platforms.DOUYIN, settingsService.decryptDouyinCookie(setting));
+        putCookie(cookies, com.vid2note.common.util.Platforms.YOUTUBE, settingsService.decryptYoutubeCookie(setting));
+        putCookie(cookies, com.vid2note.common.util.Platforms.TWITTER, settingsService.decryptTwitterCookie(setting));
+        putCookie(cookies, com.vid2note.common.util.Platforms.INSTAGRAM, settingsService.decryptInstagramCookie(setting));
+        putCookie(cookies, com.vid2note.common.util.Platforms.FACEBOOK, settingsService.decryptFacebookCookie(setting));
+        return cookies;
+    }
 
+    private static void putCookie(java.util.Map<String, String> cookies, String platform, String cookie) {
+        if (cookie != null) {
+            cookies.put(platform, cookie);
+        }
+    }
+
+    /** 组装本次流水线上下文（Cookie/LLM/ASR/任务行持久化的重构选项）；2026-12-28 从 run 抽出降低复杂度 */
+    private TaskContext buildContext(long taskId, VideoTask task, AtomicBoolean cancel) {
+        UserSetting setting = settingsService.loadSetting(task.getUserId());
+        java.util.Map<String, String> platformCookies = platformCookiesOf(setting);
         // 大模型：启用中的供应商（无 → 仅生成文稿）；关闭深度思考为用户级行为开关
         com.vid2note.user.UserProvider llmProvider = providerService.active(task.getUserId(), ProviderService.KIND_LLM);
         boolean noThinking = setting != null && setting.getLlmNoThinking() != null && setting.getLlmNoThinking() == 1;
         TaskContext.LlmConfig llm = llmProvider == null ? null : new TaskContext.LlmConfig(
                 llmProvider.getBaseUrl(), llmProvider.getModel(), providerService.decryptKey(llmProvider), noThinking);
-
         // 语音识别：启用中的供应商（local/无 → 内置 FunASR 本地转写）
         com.vid2note.user.UserProvider asrProvider = providerService.active(task.getUserId(), ProviderService.KIND_ASR);
         TaskContext.CloudAsr cloudAsr = providerService.cloudAsrOf(asrProvider);
-
-        RegenFlags regen = regenFlags.remove(taskId);
-        TaskContext ctx = new TaskContext(
+        // 重构选项来自任务行 regen_flags（唯一来源；DONE 时清空，失败/中断/取消/重启保留；坏 JSON 安全返回 null）
+        TaskRegenSupport.RegenFlags regen = TaskRegenSupport.decodeRegenFlags(task.getRegenFlags());
+        return new TaskContext(
                 task, setting, llm, platformCookies,
                 cloudAsr,
                 new CtxOps(taskId),
                 cancel,
                 regen != null && regen.forceSummary(),
                 regen != null && regen.forceAsr(),
-                regen != null && regen.forceChunks());
+                regen != null && regen.forceChunks(),
+                regen == null ? null : regen.targets());
+    }
+
+    private void run(long taskId, AtomicBoolean cancel) {
+        VideoTask task = taskService.getTaskEntity(taskId);
+        if (task == null) {
+            return;
+        }
+        TaskContext ctx = buildContext(taskId, task, cancel);
         try {
             for (PipelineStep step : steps) {
                 if (cancel.get() || taskService.isDeleted(taskId)) {

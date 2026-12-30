@@ -9,6 +9,7 @@ import com.vid2note.learn.dto.SentNoteVO;
 import com.vid2note.learn.dto.WordSaveReq;
 import com.vid2note.learn.dto.WordVO;
 import com.vid2note.llm.LlmClient;
+import com.vid2note.task.TaskNoteService;
 import com.vid2note.task.TaskService;
 import com.vid2note.task.dto.NoteSummaryVO;
 import com.vid2note.task.VideoTask;
@@ -43,7 +44,7 @@ public class LearnSentService {
 
     private static final String EXPLAIN_SYSTEM = """
             你是一位耐心的中英双语语言学习老师。用户正在通过视频字幕学英语，会针对字幕句子或视频内容提问。\
-            要求：用学习者的母语讲解（引用原文保留英文，母语见下方说明，未说明默认中文），条理清晰，输出 Markdown；\
+            要求：用学习者的第一语言讲解（引用原文保留英文，第一语言见下方说明，未说明默认中文），条理清晰，输出 Markdown；\
             讲解句子时覆盖：整句翻译、关键词汇（词性+释义+用法）、语法结构拆解、值得积累的表达；\
             回答追问时紧扣上下文，简洁不啰嗦。""";
 
@@ -52,13 +53,14 @@ public class LearnSentService {
     private final LearnWordMapper wordMapper;
     private final WordbookService wordbookService;
     private final TaskService taskService;
+    private final TaskNoteService taskNoteService;
     private final ProviderService providerService;
     private final SettingsService settingsService;
     private final LlmClient llmClient;
     private final com.vid2note.llm.LlmQuotaService llmQuotaService;
 
     public LearnSentService(LearnSentFavMapper favMapper, LearnSentNoteMapper noteMapper,
-                            LearnWordMapper wordMapper, WordbookService wordbookService, TaskService taskService,
+                            LearnWordMapper wordMapper, WordbookService wordbookService, TaskService taskService, TaskNoteService taskNoteService,
                             ProviderService providerService, SettingsService settingsService,
                             LlmClient llmClient, com.vid2note.llm.LlmQuotaService llmQuotaService) {
         this.favMapper = favMapper;
@@ -66,6 +68,7 @@ public class LearnSentService {
         this.wordMapper = wordMapper;
         this.wordbookService = wordbookService;
         this.taskService = taskService;
+        this.taskNoteService = taskNoteService;
         this.providerService = providerService;
         this.settingsService = settingsService;
         this.llmClient = llmClient;
@@ -160,7 +163,7 @@ public class LearnSentService {
         List<LearnSentFav> favs = favMapper.selectList(new LambdaQueryWrapper<LearnSentFav>()
                 .eq(LearnSentFav::getUserId, userId));
         // 2026-12-15：非空随手笔记也把视频带进笔记页（与句笔记/收藏同一聚合口径）
-        java.util.Map<Long, java.time.LocalDateTime> quickNotes = taskService.quickNoteTimes(userId);
+        java.util.Map<Long, java.time.LocalDateTime> quickNotes = taskNoteService.quickNoteTimes(userId);
         if (notes.isEmpty() && favs.isEmpty() && quickNotes.isEmpty()) {
             return List.of();
         }
@@ -214,7 +217,7 @@ public class LearnSentService {
         llmQuotaService.check(userId);
         UserProvider p = providerService.active(userId, ProviderService.KIND_LLM);
         if (p == null) {
-            throw new BizException("尚未启用大模型供应商，AI 讲解不可用（设置 → 大模型）");
+            throw new BizException("尚未启用大模型供应商，AI 讲解不可用（设置 → 供应商）");
         }
         UserSetting setting = settingsService.loadSetting(userId);
         boolean noThinking = setting != null && setting.getLlmNoThinking() != null && setting.getLlmNoThinking() == 1;
@@ -223,7 +226,7 @@ public class LearnSentService {
         StringBuilder sys = new StringBuilder(EXPLAIN_SYSTEM);
         String nativeLang = setting == null ? null : setting.getLearnNativeLang();
         if (nativeLang != null && !nativeLang.isBlank()) {
-            sys.append("\n学习者母语：").append(nativeLangName(nativeLang));
+            sys.append("\n学习者第一语言：").append(nativeLangName(nativeLang));
         }
         sys.append("\n当前视频标题：").append(taskTitle == null ? "未知" : taskTitle);
 
@@ -375,7 +378,7 @@ public class LearnSentService {
                 r.getCreatedAt() == null ? "" : r.getCreatedAt().format(TS));
     }
 
-    /** 母语代码 → 显示名（讲解提示词用） */
+    /** 第一语言代码 → 显示名（讲解提示词用） */
     private static String nativeLangName(String code) {
         return switch (code) {
             case "en" -> "English";

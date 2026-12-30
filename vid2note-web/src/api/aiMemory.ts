@@ -31,6 +31,8 @@ export interface SessionItem {
   pageKey: string
   title: string | null
   updatedAt: string | null
+  /** 2026-12-18：note:<taskId> 对应视频标题（非笔记页/任务已删为 null，前端回退「笔记 #id」） */
+  sourceTitle?: string | null
 }
 
 export interface ArchivedMessage {
@@ -56,4 +58,21 @@ export const listAiSessions = () => http.get<SessionItem[]>('/ai-chat/sessions')
 export const getSessionMessages = (pageKey: string, limit = 200) =>
   http.get<SessionMessages>('/ai-chat/sessions/messages', { params: { pageKey, limit } })
 
-export const deleteAiSession = (pageKey: string) => http.delete<void>('/ai-chat/sessions', { params: { pageKey } })
+/** 追加一轮消息到会话存档（clientMsgId 幂等键由服务端按会话去重） */
+export interface ArchiveMessagePayload {
+  role: string
+  content: string
+  reasoning: string | null
+  imageUrls: string[]
+  attachNames: string[]
+  clientMsgId: string | null
+}
+
+export const archiveAiSession = (
+  pageKey: string,
+  messages: ArchiveMessagePayload[],
+  clientId?: string,
+) => http.post<string>('/ai-chat/sessions/archive', { pageKey, messages, clientId })
+
+export const deleteAiSession = (pageKey: string, resetUsage = false) =>
+  http.delete<void>('/ai-chat/sessions', { params: resetUsage ? { pageKey, resetUsage: true } : { pageKey } })

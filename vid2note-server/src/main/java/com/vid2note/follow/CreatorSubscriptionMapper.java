@@ -39,6 +39,11 @@ public interface CreatorSubscriptionMapper extends BaseMapper<CreatorSubscriptio
                                         @Param("cutoff") LocalDateTime cutoff,
                                         @Param("limit") int limit);
 
+    /** 手动「检查更新」强制全量：该用户全部启用订阅，不受冷却/退避/每页上限限制（#106）。 */
+    @Select("SELECT * FROM creator_subscription WHERE user_id = #{userId} AND enabled = 1 "
+            + "ORDER BY last_checked_at IS NULL DESC, last_checked_at ASC, id ASC")
+    List<CreatorSubscription> listEnabledAll(@Param("userId") long userId);
+
     /** 唯一性：同一用户同一平台同一创作者只能关注一次 */
     @Select("SELECT COUNT(1) FROM creator_subscription "
             + "WHERE user_id = #{userId} AND platform = #{platform} AND creator_uid = #{creatorUid}")
@@ -46,11 +51,22 @@ public interface CreatorSubscriptionMapper extends BaseMapper<CreatorSubscriptio
                       @Param("platform") String platform,
                       @Param("creatorUid") String creatorUid);
 
-    /** 顶栏角标：该用户全部为 new 的收件箱条目数 */
-    @Select("SELECT COUNT(1) FROM subscription_video v "
+    /** 顶栏角标：该用户全部为 new 的收件箱条目数（includeCollectionVideos=false 时仅排除合集条目仍未读的视频，#108） */
+    default int countNewByUser(long userId) {
+        return countNewByUser(userId, false);
+    }
+
+    @Select("<script>SELECT COUNT(1) FROM subscription_video v "
             + "JOIN creator_subscription s ON s.id = v.subscription_id "
-            + "WHERE s.user_id = #{userId} AND v.state = 'new'")
-    int countNewByUser(@Param("userId") long userId);
+            + "WHERE s.user_id = #{userId} AND v.state = 'new' AND v.viewed_at IS NULL "
+            + "<if test='!includeCollectionVideos'>"
+            + "AND NOT EXISTS (SELECT 1 FROM collection_video cv "
+            + "JOIN collection_subscription cs ON cs.id = cv.collection_subscription_id "
+            + "WHERE cs.user_id = s.user_id AND cs.platform = s.platform AND cv.video_id = v.video_id "
+            + "AND cv.state = 'new' AND cv.viewed_at IS NULL) "
+            + "</if></script>")
+    int countNewByUser(@Param("userId") long userId,
+                       @Param("includeCollectionVideos") boolean includeCollectionVideos);
 
     /** 频道排序落库（2026-12-05-7）：按前端传来的 id 顺序逐条写 sort_order */
     @org.apache.ibatis.annotations.Update("UPDATE creator_subscription SET sort_order = #{order} "

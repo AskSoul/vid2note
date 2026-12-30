@@ -30,6 +30,8 @@ public record SaveSettingsReq(
         Boolean clearBaidu,
         // 学习模式设置（2026-10-12）：不传=保持原值
         String learnNativeLang,
+        // 第二语言（2026-12-28 #105）：zh/en/ja/ko；不传=保持原值；与第一语言不能相同
+        String learnSecondLang,
         Integer learnRepeatCount,
         Double learnRepeatPauseSec,
         Boolean learnPauseHidden,
@@ -46,6 +48,12 @@ public record SaveSettingsReq(
         Boolean bilingualSubAuto,
         // 总结定位时间戳格式（2026-10-16）：point=单点（默认）/ range=时间段；不传=保持原值
         String summaryTsMode,
+        // 总结方式（2026-12-28）：full=全文单次（默认）/ chunked=分段摘要；不传=保持原值
+        String summaryMode,
+        // 总结/导图默认视频语言（2026-12-28 #105）：true=视频语言，false=第一语言（默认）；不传=保持原值
+        Boolean summaryVideoLanguageDefault,
+        // 翻译同步（2026-12-29 #105）：原文与译文同时修改自动按最后修改侧同步；不传=保持原值
+        Boolean translationAutoSync,
         Boolean regenClearLearn,
         Boolean regenClearPrompt,
         // 本地媒体库根目录（2026-10-25）：换行分隔的 Windows 路径；null=保持原值，空串=恢复默认
@@ -63,5 +71,9 @@ public record SaveSettingsReq(
         // AI 助手人设（#65 L3 2026-12-04）：null=保持原值；空串=清空恢复默认；≤2000 字
         String aiPersona,
         // 关注回填条数（#47 2026-12-05）：null=保持原值；null/0=默认 10；范围 1~50
-        Integer followBackfill) {
+        Integer followBackfill,
+        // AI 助手名称（2026-12-18）：null=保持原值；空串/空白=默认 Vino；≤20 字
+        String aiName,
+        // 空会话推荐问题（2026-12-18）：null=保持原值；空数组=清空；最多 20 条、单条 ≤120 字
+        java.util.List<String> aiSuggestions) {
 }

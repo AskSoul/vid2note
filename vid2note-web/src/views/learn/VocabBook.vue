@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -43,7 +44,7 @@ async function loadBooks() {
   try {
     books.value = await listWordbooks()
   } catch (e) {
-    loadError.value = e instanceof Error ? e.message : '加载失败'
+    loadError.value = e instanceof Error ? e.message : tr('learn.d1eed79d')
   } finally {
     loading.value = false
   }
@@ -56,7 +57,7 @@ async function loadWords() {
   try {
     words.value = await listWords(undefined, { bookId: activeBook.value.id })
   } catch (e) {
-    loadError.value = e instanceof Error ? e.message : '加载失败'
+    loadError.value = e instanceof Error ? e.message : tr('learn.d1eed79d')
   } finally {
     loading.value = false
   }
@@ -85,7 +86,7 @@ function openBook(b: WordbookVO, sync = true) {
 
 /** 2026-12-08「从哪进回哪」：有 ?back= 时（从频道页等进来）返回来源页，否则回工作台/素材库 */
 const backTo = readBack(route.query)
-const exitLabel = computed(() => backLabelOf(backTo) || '工作台')
+const exitLabel = computed(() => backLabelOf(backTo) || tr('learn.19179fd4'))
 
 function back() {
   if (view.value === 'detail') {
@@ -112,9 +113,9 @@ async function remove(row: WordVO) {
     await deleteWord(row.id)
     words.value = words.value.filter((r) => r.id !== row.id)
     if (activeBook.value && activeBook.value.wordCount > 0) activeBook.value.wordCount--
-    ElMessage.success('已从生词本移除')
+    ElMessage.success(tr('learn.9d976048'))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '删除失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.2f2b9e45'))
   }
 }
 
@@ -122,14 +123,14 @@ async function remove(row: WordVO) {
 
 async function createBook() {
   try {
-    const { value } = await ElMessageBox.prompt('给新生词本起个名字', '新建生词本', {
-      confirmButtonText: '创建',
-      cancelButtonText: '取消',
+    const { value } = await ElMessageBox.prompt(tr('learn.602b2264'), tr('learn.c616649f'), {
+      confirmButtonText: tr('learn.5bde7b24'),
+      cancelButtonText: tr('learn.89b0e4bc'),
       inputValidator: nameValidator,
     })
     const b = await createWordbook(value.trim())
     books.value = [...books.value, b]
-    ElMessage.success(`已创建「${b.name}」`)
+    ElMessage.success(tr('learn.895e9d48', [b.name]))
   } catch {
     /* 取消 */
   }
@@ -137,16 +138,16 @@ async function createBook() {
 
 async function renameBook(b: WordbookVO) {
   try {
-    const { value } = await ElMessageBox.prompt('新的名称', '重命名生词本', {
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
+    const { value } = await ElMessageBox.prompt(tr('learn.a7b6dc9e'), tr('learn.10fbc9e5'), {
+      confirmButtonText: tr('learn.2f817fcd'),
+      cancelButtonText: tr('learn.89b0e4bc'),
       inputValue: b.name,
       inputValidator: nameValidator,
     })
     const updated = await renameWordbook(b.id, value.trim())
     b.name = updated.name
     if (activeBook.value?.id === b.id) activeBook.value.name = updated.name
-    ElMessage.success('已重命名')
+    ElMessage.success(tr('learn.543754b8'))
   } catch {
     /* 取消 */
   }
@@ -156,18 +157,18 @@ async function chooseBook(b: WordbookVO) {
   try {
     await selectWordbook(b.id)
     books.value = books.value.map((x) => ({ ...x, selected: x.id === b.id }))
-    ElMessage.success(`查词收藏的生词将加入「${b.name}」`)
+    ElMessage.success(tr('learn.132115dd', [b.name]))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.f62e5514'))
   }
 }
 
 async function removeBook(b: WordbookVO) {
   try {
     await ElMessageBox.confirm(
-      `删除生词本「${b.name}」？本内 ${b.wordCount} 个生词将一并删除，不可恢复。`,
-      '删除生词本',
-      { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+      tr('learn.2e3b742e', [b.name, b.wordCount]),
+      tr('learn.7616c770'),
+      { confirmButtonText: tr('learn.c390ca0b'), cancelButtonText: tr('learn.89b0e4bc'), type: 'warning' },
     )
   } catch {
     return
@@ -180,16 +181,16 @@ async function removeBook(b: WordbookVO) {
       const first = [...books.value].sort((x, y) => x.boardOrder - y.boardOrder || x.id - y.id)[0]
       if (first) first.selected = true
     }
-    ElMessage.success(`已删除「${b.name}」`)
+    ElMessage.success(tr('learn.840ba338', [b.name]))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '删除失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.2f2b9e45'))
   }
 }
 
 function nameValidator(v: string) {
   const n = v.trim()
-  if (!n) return '名称不能为空'
-  if (n.length > 32) return '上限 32 字'
+  if (!n) return tr('learn.986768b4')
+  if (n.length > 32) return tr('learn.fca223df')
   return true
 }
 
@@ -201,7 +202,7 @@ async function exportBook(b: WordbookVO) {
   try {
     const rows = activeBook.value?.id === b.id ? words.value : await listWords(undefined, { bookId: b.id })
     if (!rows.length) {
-      ElMessage.warning('这本生词本还没有生词')
+      ElMessage.warning(tr('learn.2cfb049b'))
       return
     }
     const text = rows.map((r) => r.word).join('\r\n') + '\r\n'
@@ -211,9 +212,9 @@ async function exportBook(b: WordbookVO) {
     a.download = `${b.name.replace(/[\\/:*?"<>|]/g, '_')}.txt`
     a.click()
     URL.revokeObjectURL(url)
-    ElMessage.success(`已导出 ${rows.length} 个单词`)
+    ElMessage.success(tr('learn.3915cb92', [rows.length]))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '导出失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.b90d5b8f'))
   } finally {
     exportingId.value = null
   }
@@ -284,7 +285,7 @@ function finishDrag() {
   toIdx = arr.findIndex((b) => b.id === targetId)
   arr.splice(toIdx, 0, moved)
   books.value = arr.map((b, i) => ({ ...b, boardOrder: i }))
-  saveWordbookOrder(books.value.map((b) => b.id)).catch(() => ElMessage.error('排序保存失败'))
+  saveWordbookOrder(books.value.map((b) => b.id)).catch(() => ElMessage.error(tr('learn.f7e98a4f')))
 }
 
 function clearPress() {
@@ -317,17 +318,17 @@ function formatDate(ts: string) {
 <template>
   <div class="view-root">
     <div class="topbar">
-      <el-button text :icon="Back" @click="back">{{ view === 'detail' ? '生词本' : exitLabel }}</el-button>
-      <span class="page-title">{{ view === 'detail' ? activeBook?.name : '生词本' }}</span>
+      <el-button text :icon="Back" @click="back">{{ view === 'detail' ? $t('learn.b2481848') : exitLabel }}</el-button>
+      <span class="page-title">{{ view === 'detail' ? activeBook?.name : $t('learn.b2481848') }}</span>
       <span v-if="view === 'home' && selectedBook" class="muted">
-        收词中「{{ selectedBook.name }}」 · 共 {{ books.length }} 本
+        {{ $t('learn.b5e57562') }}{{ selectedBook.name }}{{ $t('learn.0521aab7') }} {{ books.length }} {{ $t('learn.7bae701d') }}
       </span>
-      <span v-else-if="view === 'detail'" class="muted">{{ words.length }} 词</span>
+      <span v-else-if="view === 'detail'" class="muted">{{ words.length }} {{ $t('learn.f794949c') }}</span>
       <div style="flex: 1" />
       <template v-if="view === 'detail' && activeBook">
-        <el-input v-model="query" :prefix-icon="Search" clearable placeholder="搜索单词" style="width: 200px" />
+        <el-input v-model="query" :prefix-icon="Search" clearable :placeholder="$t('learn.7260b4ba')" style="width: 200px" />
         <el-button :icon="Download" :loading="exportingId === activeBook.id" @click="exportBook(activeBook)">
-          导出 TXT
+          {{ $t('learn.a69971d9') }}
         </el-button>
       </template>
     </div>
@@ -351,7 +352,7 @@ function formatDate(ts: string) {
             >
               <div class="wb-head">
                 <span class="wb-name" :title="b.name">{{ b.name }}</span>
-                <span v-if="b.selected" class="wb-tag">收词中</span>
+                <span v-if="b.selected" class="wb-tag">{{ $t('learn.38dbdf3a') }}</span>
               </div>
               <div class="wb-preview">
                 <template v-if="b.preview.length">
@@ -360,11 +361,11 @@ function formatDate(ts: string) {
                     +{{ b.wordCount - b.preview.length }}
                   </span>
                 </template>
-                <span v-else class="wb-empty-hint">暂无生词——学习模式点词查词后点 ⭐ 收进这本</span>
+                <span v-else class="wb-empty-hint">{{ $t('learn.a7fa6870') }}</span>
               </div>
               <div class="wb-meta">
-                <span>{{ b.wordCount }} 词</span>
-                <span>创建于 {{ formatDate(b.createdAt) }}</span>
+                <span>{{ b.wordCount }} {{ $t('learn.f794949c') }}</span>
+                <span>{{ $t('learn.e4c74cd4') }} {{ formatDate(b.createdAt) }}</span>
               </div>
               <div class="wb-actions" @click.stop>
                 <el-button
@@ -374,26 +375,26 @@ function formatDate(ts: string) {
                   type="primary"
                   :icon="Star"
                   @click="chooseBook(b)"
-                >设为收词本</el-button>
-                <el-button v-else text size="small" type="primary" :icon="StarFilled" disabled>收词中</el-button>
-                <el-button text size="small" :icon="Edit" @click="renameBook(b)">重命名</el-button>
+                >{{ $t('learn.b820d856') }}</el-button>
+                <el-button v-else text size="small" type="primary" :icon="StarFilled" disabled>{{ $t('learn.38dbdf3a') }}</el-button>
+                <el-button text size="small" :icon="Edit" @click="renameBook(b)">{{ $t('learn.93e80936') }}</el-button>
                 <el-button
                   text
                   size="small"
                   :icon="Download"
                   :loading="exportingId === b.id"
                   @click="exportBook(b)"
-                >导出</el-button>
-                <el-button text size="small" type="danger" :icon="Delete" @click="removeBook(b)">删除</el-button>
+                >{{ $t('learn.9e546f96') }}</el-button>
+                <el-button text size="small" type="danger" :icon="Delete" @click="removeBook(b)">{{ $t('learn.c390ca0b') }}</el-button>
               </div>
             </div>
 
             <div class="wb-card add" @click="createBook">
               <el-icon :size="22"><Plus /></el-icon>
-              <span>新建生词本</span>
+              <span>{{ $t('learn.c616649f') }}</span>
             </div>
           </div>
-          <div class="wb-hint">长按封面拖动调整位置 · 查词 ⭐ 收藏的生词进入「收词中」的那本 · 点封面查看本内生词</div>
+          <div class="wb-hint">{{ $t('learn.802daedb') }}</div>
         </template>
 
         <!-- 本内生词列表 -->
@@ -402,30 +403,30 @@ function formatDate(ts: string) {
           <div v-else-if="loadError" class="state-box"><el-empty :description="loadError" /></div>
           <el-empty
             v-else-if="!filtered.length"
-            :description="query ? '没有匹配的生词' : '这本生词本还没有生词——学习模式点词查词后点 ⭐ 收藏'"
+            :description="query ? $t('learn.1a9e06e0') : $t('learn.34ee4853')"
           />
           <div v-else class="word-list">
             <div v-for="w in filtered" :key="w.id" class="word-card">
               <div class="w-head">
                 <span class="w-word">{{ w.word }}</span>
                 <span v-if="w.lemma && w.lemma !== w.word" class="w-lemma">{{ w.lemma }}</span>
-                <span v-if="w.uk" class="w-phon">英 /{{ w.uk }}/</span>
-                <span v-if="w.us" class="w-phon">美 /{{ w.us }}/</span>
+                <span v-if="w.uk" class="w-phon">{{ $t('learn.2b3075e5') }}{{ w.uk }}/</span>
+                <span v-if="w.us" class="w-phon">{{ $t('learn.1d9d249d') }}{{ w.us }}/</span>
                 <span style="flex: 1" />
-                <span class="w-date">加入于 {{ w.createdAt }}</span>
-                <el-button text size="small" :icon="Delete" type="danger" @click="remove(w)">移除</el-button>
+                <span class="w-date">{{ $t('learn.2562b15f') }} {{ w.createdAt }}</span>
+                <el-button text size="small" :icon="Delete" type="danger" @click="remove(w)">{{ $t('learn.efffd568') }}</el-button>
               </div>
               <div v-if="w.definition" class="w-def">{{ w.definition }}</div>
               <div class="w-foot">
-                <span class="w-from">释义来源：{{ w.source || '—' }}</span>
+                <span class="w-from">{{ $t('learn.9bf818f5') }}{{ w.source || '—' }}</span>
               </div>
               <div
                 v-if="w.taskTitle"
                 class="w-src"
-                title="打开该视频"
+                :title="$t('learn.9f4f2479')"
                 @click="router.push(withBack(`/player/${w.taskId}`, route.fullPath))"
               >
-                来源：{{ w.taskTitle }}
+                {{ $t('learn.fdccdc3a') }}{{ w.taskTitle }}
               </div>
             </div>
           </div>

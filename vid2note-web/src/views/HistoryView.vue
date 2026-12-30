@@ -1,26 +1,26 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { Back, Delete, VideoPlay } from '@element-plus/icons-vue'
+import { Back, Clock, Delete, Iphone, Monitor, VideoPlay } from '@element-plus/icons-vue'
 import { clearHistory, listHistory, removeHistory, type HistoryItemVO } from '@/api/history'
-import { useAuthStore } from '@/stores/auth'
+import { PLATFORM_LABELS } from '@/api/types'
 import { backLabelOf, readBack, withBack } from '@/utils/nav'
 
 /**
  * 观看历史页（2026-11-13，使用+用户两场景共用）：B站历史记录页风格。
- * 时间线布局：左时间 HH:MM + 竖线节点，「今天/昨天/更早」分组条分隔；
- * 每项=封面缩略图+标题+进度条+删除；点击进播放器（播放器自身有断点续播）。
- * 已下架/删除任务的历史行保留（title=null 显示占位，点击提示）。
+ * 2026-12-17 参考图二改版：去掉左侧时间线列；大封面（左）+ 两行标题 + UP 作者行 + 设备图标/完整日期行 + 右侧删除；
+ * 封面右下「已看 / 总长」角标 + 底缘细进度条；「今天/昨天/更早」分组条分隔；
+ * 点击进播放器（播放器自身有断点续播）；已下架/删除任务的历史行保留（title=null 显示占位，点击提示）。
  */
 const router = useRouter()
 const route = useRoute()
-const auth = useAuthStore()
 
 /** 2026-12-08「从哪进回哪」：历史页常从工作台/频道页的「历史」按钮进来 → 返回按钮回来源页；
  *  没有 back（直接打开）才回落浏览器后退。 */
 const backTo = readBack(route.query)
-const backText = computed(() => backLabelOf(backTo) || '返回')
+const backText = computed(() => backLabelOf(backTo) || tr('ui.dbfca2e5'))
 function goBack() {
   if (backTo) router.push(backTo)
   else router.back()
@@ -42,7 +42,7 @@ async function load() {
     pages.value = p.pages
     total.value = p.total
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '加载历史失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('ui.e5072857'))
   } finally {
     loading.value = false
   }
@@ -58,7 +58,7 @@ async function loadMore() {
     pages.value = p.pages
     total.value = p.total
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '加载更多失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('ui.f8a8c636'))
   } finally {
     loadingMore.value = false
   }
@@ -75,9 +75,9 @@ const groups = computed(() => {
   today.setHours(0, 0, 0, 0)
   const yesterday = new Date(today.getTime() - 86400000)
   const out: { label: string; rows: HistoryItemVO[] }[] = [
-    { label: '今天', rows: [] },
-    { label: '昨天', rows: [] },
-    { label: '更早', rows: [] },
+    { label: tr('ui.7fd3ebe5'), rows: [] },
+    { label: tr('ui.1c552904'), rows: [] },
+    { label: tr('ui.d6ee5ec5'), rows: [] },
   ]
   for (const it of items.value) {
     const d = new Date(it.watchedAt)
@@ -88,9 +88,32 @@ const groups = computed(() => {
   return out.filter((g) => g.rows.length)
 })
 
-function hhmm(s: string): string {
+/** 完整观看时间（B站历史记录行样式：2026年12月17日 22:23） */
+function fmtWatchedAt(s: string): string {
   const d = new Date(s)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+  const p = (n: number) => String(n).padStart(2, '0')
+  return tr('ui.6dba5273', [d.getFullYear(), d.getMonth() + 1, d.getDate(), p(d.getHours()), p(d.getMinutes())])
+}
+
+/** 作者行：优先 UP 作者名，无作者名回落来源平台标签 */
+function authorNameOf(it: HistoryItemVO): string {
+  if (it.authorName) return it.authorName
+  if (it.platform) return PLATFORM_LABELS[it.platform] || it.platform
+  return ''
+}
+
+/** 封面角标：已看进度 / 总长（参考图二「00:01 / 00:33」口径） */
+function badgeText(it: HistoryItemVO): string {
+  if (it.duration) return `${mmss(it.position)} / ${mmss(it.duration)}`
+  if (it.position) return mmss(it.position)
+  return ''
+}
+
+/** 观看端图标：手机 / 桌面（无端信息回落时钟） */
+function deviceIcon(it: HistoryItemVO) {
+  if (it.device === '手机') return Iphone
+  if (it.device === '桌面') return Monitor
+  return Clock
 }
 
 function mmss(sec: number | null | undefined): string {
@@ -112,7 +135,7 @@ function pct(it: HistoryItemVO): number {
 
 function open(it: HistoryItemVO) {
   if (it.title == null) {
-    ElMessage.warning('该视频已下架或已删除')
+    ElMessage.warning(tr('ui.99652ad2'))
     return
   }
   // 2026-12-08「从哪进回哪」：播放器返回时回到历史列表（而不是工作台）
@@ -125,16 +148,16 @@ async function removeOne(it: HistoryItemVO) {
     items.value = items.value.filter((x) => x.taskId !== it.taskId)
     total.value = Math.max(0, total.value - 1)
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '删除失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('ui.866f0334'))
   }
 }
 
 async function doClearAll() {
   try {
-    await ElMessageBox.confirm(`清空全部 ${total.value} 条观看记录？此操作不可恢复。`, '清空历史', {
+    await ElMessageBox.confirm(tr('ui.6632e33d', [total.value]), tr('ui.d44b40db'), {
       type: 'warning',
-      confirmButtonText: '清空',
-      cancelButtonText: '取消',
+      confirmButtonText: tr('ui.7ec8f368'),
+      cancelButtonText: tr('ui.f2dd4d01'),
     })
   } catch {
     return
@@ -144,9 +167,9 @@ async function doClearAll() {
     items.value = []
     total.value = 0
     pages.value = 1
-    ElMessage.success('已清空')
+    ElMessage.success(tr('ui.c535d201'))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '清空失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('ui.c89e0991'))
   }
 }
 
@@ -156,11 +179,11 @@ onMounted(load)
 <template>
   <div class="view-root">
     <div class="topbar">
-      <el-button text :icon="Back" @click="goBack">{{ backText }}</el-button>
-      <span class="title">历史记录</span>
-      <span v-if="total" class="muted count">共 {{ total }} 条</span>
-      <div style="flex: 1" />
-      <el-button v-if="items.length" text type="danger" :icon="Delete" @click="doClearAll">清空历史</el-button>
+      <el-button text :icon="Back" :title="backText" @click="goBack">{{ backText }}</el-button>
+      <span class="title">{{ $t('ui.d136f2f2') }}</span>
+      <span v-if="total" class="muted count">{{ $t('ui.87887d4d') }} {{ total }} {{ $t('ui.60648611') }}</span>
+      <div class="topbar-spacer" />
+      <el-button v-if="items.length" class="clear-btn" text type="danger" :icon="Delete" @click="doClearAll">{{ $t('ui.d44b40db') }}</el-button>
     </div>
 
     <div class="page-scroll" @scroll.passive="onScroll">
@@ -168,7 +191,7 @@ onMounted(load)
         <div v-if="loading" class="state-box">
           <el-skeleton style="width: 100%" :rows="6" animated />
         </div>
-        <el-empty v-else-if="!items.length" description="暂无观看记录" />
+        <el-empty v-else-if="!items.length" :description="$t('ui.f3888ae9')" />
 
         <template v-else>
           <section v-for="g in groups" :key="g.label" class="group">
@@ -177,12 +200,9 @@ onMounted(load)
               v-for="it in g.rows"
               :key="it.taskId"
               class="h-row"
+              :class="{ gone: it.title == null }"
               @click="open(it)"
             >
-              <div class="t-col">
-                <span class="t-time">{{ hhmm(it.watchedAt) }}</span>
-                <span class="t-dot" />
-              </div>
               <div class="cover">
                 <img
                   v-if="coverSrc(it)"
@@ -192,22 +212,31 @@ onMounted(load)
                   alt=""
                   @error="(e: Event) => ((e.target as HTMLImageElement).style.display = 'none')"
                 />
-                <div v-else class="cover-ph"><el-icon :size="22"><VideoPlay /></el-icon></div>
-                <span v-if="it.duration" class="dur">{{ mmss(it.duration) }}</span>
+                <div v-else class="cover-ph"><el-icon :size="24"><VideoPlay /></el-icon></div>
+                <span
+                  v-if="badgeText(it)"
+                  class="dur"
+                  :title="it.duration ? $t('ui.ba1f30a3', [mmss(it.position), mmss(it.duration)]) : $t('ui.98770dcd', [mmss(it.position)])"
+                >{{ badgeText(it) }}</span>
+                <div v-if="it.duration" class="cover-bar">
+                  <span class="cover-bar-in" :style="{ width: pct(it) + '%' }" />
+                </div>
               </div>
               <div class="info">
-                <div class="row-title" :class="{ gone: it.title == null }">{{ it.title || '视频已下架或删除' }}</div>
-                <div class="progress-line">
-                  <span class="pos">看到 {{ mmss(it.position) }}</span>
-                  <span v-if="it.duration" class="sep">/ {{ mmss(it.duration) }}</span>
-                  <span v-if="it.device" class="dev">{{ it.device }}</span>
+                <div class="row-title" :class="{ gone: it.title == null }">{{ it.title || $t('ui.4882a4e7') }}</div>
+                <div v-if="authorNameOf(it)" class="meta-line author-line">
+                  <span class="up-badge">{{ it.authorName ? 'UP' : $t('ui.116f1582') }}</span>
+                  <span class="author-name">{{ authorNameOf(it) }}</span>
                 </div>
-                <div class="bar"><span class="bar-in" :style="{ width: pct(it) + '%' }" /></div>
+                <div class="meta-line time-line" :title="it.device ? $t('ui.299e6ccf', [it.device]) : undefined">
+                  <el-icon class="meta-ico"><component :is="deviceIcon(it)" /></el-icon>
+                  <span class="watched-at">{{ fmtWatchedAt(it.watchedAt) }}</span>
+                </div>
               </div>
-              <el-button class="row-del" text :icon="Delete" @click.stop="removeOne(it)" />
+              <el-button class="row-del" text :icon="Delete" :title="$t('ui.43441b22')" @click.stop="removeOne(it)" />
             </div>
           </section>
-          <div v-if="page < pages" class="more-hint">{{ loadingMore ? '加载中…' : '上滑加载更多' }}</div>
+          <div v-if="page < pages" class="more-hint">{{ loadingMore ? $t('ui.48180297') : $t('ui.1f51f299') }}</div>
         </template>
       </div>
     </div>
@@ -236,6 +265,9 @@ onMounted(load)
 .count {
   font-size: 12px;
 }
+.topbar-spacer {
+  flex: 1;
+}
 .page-scroll {
   flex: 1;
   overflow-y: auto;
@@ -243,30 +275,35 @@ onMounted(load)
 .page {
   max-width: 860px;
   margin: 0 auto;
-  padding: 18px;
+  padding: 6px 18px 24px;
 }
 .state-box {
   padding: 20px 0;
 }
 .group {
-  margin-bottom: 18px;
+  margin-bottom: 8px;
 }
+/* 分组标题（参考图二「今天」：大字加粗 + 下划线分隔） */
 .group-bar {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--v2n-text-dim);
-  padding: 6px 0 10px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--v2n-heading);
+  padding: 14px 0 8px;
   border-bottom: 1px solid var(--v2n-border);
-  margin-bottom: 4px;
+  margin-bottom: 2px;
 }
 .h-row {
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 10px 0;
-  border-bottom: 1px solid var(--v2n-border);
+  padding: 12px 6px;
+  margin: 0 -6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--v2n-border) 65%, transparent);
+  border-radius: 8px;
   cursor: pointer;
-  position: relative;
+}
+.h-row:last-child {
+  border-bottom: none;
 }
 .h-row:hover {
   background: var(--v2n-panel-2);
@@ -274,43 +311,10 @@ onMounted(load)
 .h-row:hover .row-del {
   opacity: 1;
 }
-/* 时间线列：时间 + 竖线节点 */
-.t-col {
-  width: 52px;
-  flex: none;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  align-self: stretch;
-  justify-content: flex-start;
-  padding-top: 4px;
-}
-.t-time {
-  font-size: 12px;
-  color: var(--v2n-text-dim);
-  font-variant-numeric: tabular-nums;
-}
-.t-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--v2n-border);
-  position: relative;
-}
-.t-dot::after {
-  content: '';
-  position: absolute;
-  top: 9px;
-  left: 3px;
-  width: 1px;
-  bottom: -18px;
-  background: var(--v2n-border);
-}
 .cover {
-  width: 150px;
+  width: 180px;
   aspect-ratio: 16 / 9;
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
   background: var(--v2n-panel-2);
   display: flex;
@@ -326,63 +330,107 @@ onMounted(load)
   object-fit: cover;
   display: block;
 }
+.cover-ph {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+/* 封面右下角标：已看进度 / 总长（参考图二） */
 .dur {
   position: absolute;
-  right: 4px;
-  bottom: 4px;
-  background: rgba(0, 0, 0, 0.6);
+  right: 6px;
+  bottom: 8px;
+  background: rgba(0, 0, 0, 0.72);
   color: #fff;
   font-size: 11px;
-  border-radius: 4px;
-  padding: 1px 5px;
+  line-height: 16px;
+  border-radius: 5px;
+  padding: 1px 6px;
+  font-variant-numeric: tabular-nums;
+}
+/* 封面底缘细进度条 */
+.cover-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(0, 0, 0, 0.28);
+}
+.cover-bar-in {
+  display: block;
+  height: 100%;
+  background: var(--v2n-accent);
+  border-radius: 0 2px 2px 0;
 }
 .info {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
+/* 标题：两行截断（参考图二，不再单行省略） */
 .row-title {
-  font-size: 14px;
+  font-size: 15px;
   font-weight: 600;
+  line-height: 1.4;
   color: var(--v2n-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  word-break: break-word;
 }
 .row-title.gone {
   color: var(--v2n-text-dim);
   font-weight: 400;
 }
-.progress-line {
+.meta-line {
   display: flex;
-  gap: 6px;
-  align-items: baseline;
-  margin-top: 4px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
   font-size: 12px;
+  line-height: 1.5;
+  color: var(--v2n-text-dim);
+  min-width: 0;
+}
+.author-line {
+  margin-top: 2px;
+}
+.up-badge {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--v2n-panel-2);
   color: var(--v2n-text-dim);
 }
-.pos {
-  color: var(--v2n-accent);
-}
-.dev {
-  margin-left: auto;
-}
-.bar {
-  margin-top: 6px;
-  height: 4px;
-  border-radius: 2px;
-  background: var(--v2n-border);
+.author-name {
+  min-width: 0;
   overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.bar-in {
-  display: block;
-  height: 100%;
-  background: var(--el-color-primary);
-  border-radius: 2px;
+.meta-ico {
+  font-size: 13px;
+  flex: none;
+}
+.watched-at {
+  font-variant-numeric: tabular-nums;
 }
 .row-del {
-  opacity: 0;
-  transition: opacity 0.15s;
   flex: none;
+  opacity: 0;
+  transition: opacity 0.15s, color 0.15s;
+  color: var(--v2n-text-dim);
+  padding: 6px;
+}
+.row-del:hover {
+  color: var(--el-color-danger, #f56c6c);
 }
 .more-hint {
   text-align: center;
@@ -391,23 +439,64 @@ onMounted(load)
   padding: 12px 0;
 }
 
-/* ---------- 手机端 ---------- */
+/* ---------- 手机端（参考图二：居中标题+左返回箭头、大封面两行标题、紧凑信息列） ---------- */
 @media (max-width: 768px) {
   .page {
-    padding: 12px;
+    padding: 4px 12px 20px;
   }
   .topbar {
-    padding: 0 12px;
-    gap: 6px;
+    position: relative;
+    height: 52px;
+    padding: 0 8px;
+    gap: 4px;
+  }
+  .topbar > .el-button:first-child {
+    padding: 6px 8px 6px 4px;
+    z-index: 1;
+  }
+  /* 返回钮只留箭头（标题居中后左侧让位，参考图二） */
+  .topbar > .el-button:first-child :deep(span) {
+    display: none;
+  }
+  .title {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    font-size: 17px;
+    white-space: nowrap;
+  }
+  .count {
+    display: none;
+  }
+  .clear-btn {
+    margin-left: auto;
+    padding: 6px 4px;
+    font-size: 13px;
+    z-index: 1;
+  }
+  .group-bar {
+    padding: 12px 0 8px;
+  }
+  .h-row {
+    gap: 10px;
+    padding: 12px 4px;
+    margin: 0 -4px;
   }
   .cover {
-    width: 116px;
+    width: clamp(128px, 40vw, 150px);
   }
-  .t-col {
-    width: 42px;
+  .row-title {
+    font-size: 14px;
+    line-height: 1.38;
   }
   .row-del {
     opacity: 1; /* 触屏无 hover：删除按钮常显 */
+    padding: 4px;
+  }
+  .meta-line {
+    font-size: 11.5px;
+    gap: 3px;
   }
 }
 </style>

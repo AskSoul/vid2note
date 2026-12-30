@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, onMounted, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Star, StarFilled } from '@element-plus/icons-vue'
@@ -69,8 +70,8 @@ const KANA_ROWS: { letter: string; chars: string }[] = [
 function jaRowOf(w: VocabWord): string {
   const kana = (w.uk || '').trim().charAt(0)
   for (const r of KANA_ROWS) if (r.chars.includes(kana)) return r.letter
-  if (kana) return '他'
-  return '漢字'
+  if (kana) return tr('player.1f8945c7')
+  return tr('player.a4fedca1')
 }
 
 /** A-Z 分组（其余进 #），组内按出现次数降序；日语按五十音行分组 */
@@ -82,7 +83,7 @@ const groups = computed<{ letter: string; words: VocabWord[] }[]>(() => {
     if (arr) arr.push(w)
     else map.set(letter, [w])
   }
-  const order = ['あ', 'か', 'さ', 'た', 'な', 'は', 'ま', 'や', 'ら', 'わ', '漢字', '他']
+  const order = ['あ', 'か', 'さ', 'た', 'な', 'は', 'ま', 'や', 'ら', 'わ', tr('player.a4fedca1'), tr('player.1f8945c7')]
   const letters = [...map.keys()].sort((a, b) =>
     jaMode.value ? order.indexOf(a) - order.indexOf(b) : a === '#' ? 1 : b === '#' ? -1 : a.localeCompare(b),
   )
@@ -155,7 +156,7 @@ async function toggleFav(w: VocabWord) {
       await deleteWord(id)
       favMap.value.delete(w.word.toLowerCase())
       if (w.lemma) favMap.value.delete(w.lemma.toLowerCase())
-      ElMessage.success('已从生词本移除')
+      ElMessage.success(tr('player.274a891e'))
     } else {
       // 词条字段现成（word/lemma/uk/us 直存、definition=拼 senses）；source 标「词汇表」
       const vo = await saveWord({
@@ -165,14 +166,14 @@ async function toggleFav(w: VocabWord) {
         us: w.us || undefined,
         definition: w.senses.map((s) => `${s.pos} ${s.def}`.trim()).join('\n') || undefined,
         taskId: props.taskId,
-        source: '词汇表',
+        source: tr('player.35b9624a'),
       })
       favMap.value.set(w.word.toLowerCase(), vo.id)
       if (w.lemma) favMap.value.set(w.lemma.toLowerCase(), vo.id)
-      ElMessage.success('已加入生词本')
+      ElMessage.success(tr('player.d61a9d13'))
     }
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('player.e63294c6'))
   } finally {
     favBusyWord.value = ''
   }
@@ -189,8 +190,8 @@ watch(openWord, (w) => {
 <template>
   <div class="vocab-view" :class="{ dark }">
     <div class="v-search">
-      <input v-model="query" type="text" :placeholder="jaMode ? '搜索词（汉字 / 假名）' : '搜索单词（字母匹配）'" spellcheck="false" />
-      <span class="v-count">{{ filtered.length }} 词</span>
+      <input v-model="query" type="text" :placeholder="jaMode ? $t('player.2b8aba95') : $t('player.96054529')" spellcheck="false" />
+      <span class="v-count">{{ filtered.length }} {{ $t('player.90ce72d4') }}</span>
     </div>
     <div class="v-list">
       <div v-for="g in groups" :key="g.letter" class="v-group">
@@ -200,12 +201,12 @@ watch(openWord, (w) => {
             <span class="v-head">{{ w.word }}</span>
             <span v-if="w.lemma && w.lemma !== w.word" class="v-lemma">{{ w.lemma }}</span>
             <span class="v-def">{{ firstDef(w) }}</span>
-            <span class="v-badge" title="视频中出现次数">×{{ w.count }}</span>
+            <span class="v-badge" :title="$t('player.815ebdf7')">×{{ w.count }}</span>
             <button
               class="v-fav"
               :class="{ faved: favIdOf(w) != null }"
               :disabled="favBusyWord === w.word"
-              :title="favIdOf(w) != null ? '从生词本移除' : '加入生词本'"
+              :title="favIdOf(w) != null ? $t('player.dd93173e') : $t('player.a479f392')"
               @click.stop="toggleFav(w)"
             >
               <el-icon :size="14"><StarFilled v-if="favIdOf(w) != null" /><Star v-else /></el-icon>
@@ -217,22 +218,22 @@ watch(openWord, (w) => {
             <div v-if="w.uk || w.us" class="v-phon">
               <template v-if="jaMode">
                 <span v-if="w.uk" class="v-phon-item v-phon-read">
-                  <span class="v-phon-tag">读音</span>{{ w.uk }}
+                  <span class="v-phon-tag">{{ $t('player.f7d1e7e8') }}</span>{{ w.uk }}
                 </span>
               </template>
               <template v-else>
-                <button v-if="w.uk" class="v-phon-item" title="播放英式发音" @click.stop="playDictVoice(w.word, 1)">
-                  <span class="v-phon-tag">英</span>/{{ w.uk }}/<span class="v-horn">🔊</span>
+                <button v-if="w.uk" class="v-phon-item" :title="$t('player.f0307458')" @click.stop="playDictVoice(w.word, 1)">
+                  <span class="v-phon-tag">{{ $t('player.060e4eaf') }}</span>/{{ w.uk }}/<span class="v-horn">🔊</span>
                 </button>
-                <button v-if="w.us" class="v-phon-item" title="播放美式发音" @click.stop="playDictVoice(w.word, 2)">
-                  <span class="v-phon-tag">美</span>/{{ w.us }}/<span class="v-horn">🔊</span>
+                <button v-if="w.us" class="v-phon-item" :title="$t('player.7a7ac5d5')" @click.stop="playDictVoice(w.word, 2)">
+                  <span class="v-phon-tag">{{ $t('player.12e51148') }}</span>/{{ w.us }}/<span class="v-horn">🔊</span>
                 </button>
               </template>
               <button
                 class="v-fav"
                 :class="{ faved: favIdOf(w) != null }"
                 :disabled="favBusyWord === w.word"
-                :title="favIdOf(w) != null ? '从生词本移除' : '加入生词本'"
+                :title="favIdOf(w) != null ? $t('player.dd93173e') : $t('player.a479f392')"
                 @click.stop="toggleFav(w)"
               >
                 <el-icon :size="14"><StarFilled v-if="favIdOf(w) != null" /><Star v-else /></el-icon>
@@ -242,12 +243,12 @@ watch(openWord, (w) => {
               <b v-if="s.pos">{{ s.pos }}</b>{{ s.def }}
             </div>
             <template v-if="exampleSents(w).length">
-              <div class="v-ex-title">视频中的句子</div>
+              <div class="v-ex-title">{{ $t('player.8a1ed5e7') }}</div>
               <div
                 v-for="s in exampleSents(w)"
                 :key="s.startIdx"
                 class="v-ex"
-                title="跳到这句"
+                :title="$t('player.2ba701e7')"
                 @click="emit('sent', s.startIdx)"
               >
                 <span class="v-ex-time">{{ shortTime(s.s) }}</span>{{ s.text }}
@@ -256,7 +257,7 @@ watch(openWord, (w) => {
           </div>
         </div>
       </div>
-      <div v-if="!groups.length" class="v-empty">没有匹配的单词</div>
+      <div v-if="!groups.length" class="v-empty">{{ $t('player.aa0b6df6') }}</div>
     </div>
   </div>
 </template>

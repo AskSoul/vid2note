@@ -19,35 +19,154 @@ public final class FollowDtos {
     public record UpdateSubReq(String creatorName, String avatar) {
     }
 
-    /** 关注项（含未读数，前端列表 + 顶栏角标共用） */
-    public record SubVO(Long id, String platform, String creatorUid, String creatorName, String avatar,
-                        String sourceUrl, Integer enabled, LocalDateTime lastCheckedAt, String lastResult,
-                        LocalDateTime backoffUntil, Integer baselineDone, Integer newCount,
-                        // 2026-12-05-7：频道卡片排序与置顶（前端据此分区与渲染星标）
-                        Integer pinned, Integer sortOrder) {
+    /** 关注项（含未读数，前端列表 + 顶栏角标共用；generatedTaskCount=取消订阅可处理任务数，弹窗用） */
+    public static class SubVO {
+        public Long id;
+        public String platform;
+        public String creatorUid;
+        public String creatorName;
+        public String avatar;
+        public String sourceUrl;
+        public Integer enabled;
+        public LocalDateTime lastCheckedAt;
+        public String lastResult;
+        public LocalDateTime backoffUntil;
+        public Integer baselineDone;
+        public Integer newCount;
+        // 2026-12-05-7：频道卡片排序与置顶（前端据此分区与渲染星标）
+        public Integer pinned;
+        public Integer sortOrder;
+        public Integer generatedTaskCount;
+
+        public Long id() { return id; }
+        public String platform() { return platform; }
+        public String creatorUid() { return creatorUid; }
+        public String creatorName() { return creatorName; }
+        public String avatar() { return avatar; }
+        public String sourceUrl() { return sourceUrl; }
+        public Integer enabled() { return enabled; }
+        public LocalDateTime lastCheckedAt() { return lastCheckedAt; }
+        public String lastResult() { return lastResult; }
+        public LocalDateTime backoffUntil() { return backoffUntil; }
+        public Integer baselineDone() { return baselineDone; }
+        public Integer newCount() { return newCount; }
+        public Integer pinned() { return pinned; }
+        public Integer sortOrder() { return sortOrder; }
+        public Integer generatedTaskCount() { return generatedTaskCount; }
+
         public static SubVO of(CreatorSubscription s, int newCount) {
-            return new SubVO(s.getId(), s.getPlatform(), s.getCreatorUid(), s.getCreatorName(), s.getAvatar(),
-                    s.getSourceUrl(), s.getEnabled(), s.getLastCheckedAt(), s.getLastResult(),
-                    s.getBackoffUntil(), s.getBaselineDone(), newCount,
-                    s.getPinned() == null ? 0 : s.getPinned(), s.getSortOrder());
+            SubVO vo = new SubVO();
+            vo.id = s.getId();
+            vo.platform = s.getPlatform();
+            vo.creatorUid = s.getCreatorUid();
+            vo.creatorName = s.getCreatorName();
+            vo.avatar = s.getAvatar();
+            vo.sourceUrl = s.getSourceUrl();
+            vo.enabled = s.getEnabled();
+            vo.lastCheckedAt = s.getLastCheckedAt();
+            vo.lastResult = s.getLastResult();
+            vo.backoffUntil = s.getBackoffUntil();
+            vo.baselineDone = s.getBaselineDone();
+            vo.newCount = newCount;
+            vo.pinned = s.getPinned() == null ? 0 : s.getPinned();
+            vo.sortOrder = s.getSortOrder();
+            return vo;
         }
+    }
+
+    /** 订阅未读数替换（列表按合集去重口径重算 newCount 用） */
+    public static SubVO withNewCount(SubVO s, int count) {
+        SubVO vo = copySub(s);
+        vo.newCount = count;
+        return vo;
+    }
+
+    /** 订阅可操作任务数替换（取消订阅弹窗展示用） */
+    public static SubVO withGeneratedTaskCount(SubVO s, int count) {
+        SubVO vo = copySub(s);
+        vo.generatedTaskCount = count;
+        return vo;
+    }
+
+    private static SubVO copySub(SubVO s) {
+        SubVO vo = new SubVO();
+        vo.id = s.id;
+        vo.platform = s.platform;
+        vo.creatorUid = s.creatorUid;
+        vo.creatorName = s.creatorName;
+        vo.avatar = s.avatar;
+        vo.sourceUrl = s.sourceUrl;
+        vo.enabled = s.enabled;
+        vo.lastCheckedAt = s.lastCheckedAt;
+        vo.lastResult = s.lastResult;
+        vo.backoffUntil = s.backoffUntil;
+        vo.baselineDone = s.baselineDone;
+        vo.newCount = s.newCount;
+        vo.pinned = s.pinned;
+        vo.sortOrder = s.sortOrder;
+        vo.generatedTaskCount = s.generatedTaskCount;
+        return vo;
     }
 
     /** 收件箱条目（带所属创作者名，列表直接渲染）。
      *  titlePending（#86，2026-12-13）：true=这条的标题还是频道列表给的（可能是 UP 主另配的英文版、或被截断），
      *  服务端后台正在换成视频页原始标题——前端看到就隔几秒静默刷新一次。B站条目恒为 false。 */
-    public record VideoVO(Long id, Long subscriptionId, String creatorName, String creatorUid, String platform,
-                          String videoId, String videoUrl, String title, BigDecimal duration, String cover,
-                          LocalDateTime publishedAt, String state, Long taskId, LocalDateTime createdAt,
-                          boolean titlePending) {
+    public static class VideoVO {
+        public Long id;
+        public Long subscriptionId;
+        public String creatorName;
+        public String creatorUid;
+        public String platform;
+        public String videoId;
+        public String videoUrl;
+        public String title;
+        public BigDecimal duration;
+        public String cover;
+        public LocalDateTime publishedAt;
+        public String state;
+        public Long taskId;
+        /** 已查看时间（仅 state=new 有意义；NULL=未读） */
+        public LocalDateTime viewedAt;
+        public LocalDateTime createdAt;
+        public boolean titlePending;
+
+        public Long id() { return id; }
+        public Long subscriptionId() { return subscriptionId; }
+        public String creatorName() { return creatorName; }
+        public String creatorUid() { return creatorUid; }
+        public String platform() { return platform; }
+        public String videoId() { return videoId; }
+        public String videoUrl() { return videoUrl; }
+        public String title() { return title; }
+        public BigDecimal duration() { return duration; }
+        public String cover() { return cover; }
+        public LocalDateTime publishedAt() { return publishedAt; }
+        public String state() { return state; }
+        public Long taskId() { return taskId; }
+        public LocalDateTime viewedAt() { return viewedAt; }
+        public LocalDateTime createdAt() { return createdAt; }
+        public boolean titlePending() { return titlePending; }
+
         public static VideoVO of(SubscriptionVideo v, CreatorSubscription s) {
-            boolean pending = s != null && com.vid2note.common.util.Platforms.YOUTUBE.equals(s.getPlatform())
+            VideoVO vo = new VideoVO();
+            vo.id = v.getId();
+            vo.subscriptionId = v.getSubscriptionId();
+            vo.creatorName = s == null ? null : s.getCreatorName();
+            vo.creatorUid = s == null ? null : s.getCreatorUid();
+            vo.platform = s == null ? null : s.getPlatform();
+            vo.videoId = v.getVideoId();
+            vo.videoUrl = v.getVideoUrl();
+            vo.title = v.getTitle();
+            vo.duration = v.getDuration();
+            vo.cover = v.getCover();
+            vo.publishedAt = v.getPublishedAt();
+            vo.state = v.getState();
+            vo.taskId = v.getTaskId();
+            vo.viewedAt = v.getViewedAt();
+            vo.createdAt = v.getCreatedAt();
+            vo.titlePending = s != null && com.vid2note.common.util.Platforms.YOUTUBE.equals(s.getPlatform())
                     && (v.getTitleVerified() == null || v.getTitleVerified() == 0);
-            return new VideoVO(v.getId(), v.getSubscriptionId(),
-                    s == null ? null : s.getCreatorName(), s == null ? null : s.getCreatorUid(),
-                    s == null ? null : s.getPlatform(),
-                    v.getVideoId(), v.getVideoUrl(), v.getTitle(), v.getDuration(), v.getCover(),
-                    v.getPublishedAt(), v.getState(), v.getTaskId(), v.getCreatedAt(), pending);
+            return vo;
         }
     }
 
@@ -70,8 +189,15 @@ public final class FollowDtos {
     public record InboxVO(List<VideoVO> items, Integer olderSkipped, Integer skipDays) {
     }
 
-    /** 顶栏角标 */
-    public record BadgeVO(Integer newCount) {
+    /** 批量标记已查看请求：all=true 全部未读 new；否则只标 ids（可空=0 条）。 */
+    public record MarkViewedReq(List<Long> ids, Boolean all) {
+    }
+
+    /** 顶栏角标：newCount=创作者订阅未读；collectionNewCount=合集订阅未读（2026-12-26 新增，旧字段语义不变） */
+    public record BadgeVO(Integer newCount, Integer collectionNewCount) {
+        public BadgeVO(Integer newCount) {
+            this(newCount, 0);
+        }
     }
 
     /** 单个订阅的批量检查结果（2026-12-11）：error 非空表示该订阅检查失败（其它订阅不受影响） */

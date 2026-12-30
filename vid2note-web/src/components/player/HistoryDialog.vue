@@ -1,10 +1,17 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getTaskHistory, getTaskHistoryContent, saveTaskSummary } from '@/api/tasks'
 import { saveCues } from '@/api/learn'
 import { humanSize } from '@/utils/format'
 import { renderMd } from '@/utils/markdown'
+import {
+  isMapTransType,
+  isSummaryTransType,
+  isTranslationHistoryType,
+  translationHistoryMeta,
+} from '@/utils/translationHistory'
 import { useDialogResize } from '@/composables/useDialogResize'
 import DialogMaxBtn from './DialogMaxBtn.vue'
 import DialogResizeHandles from './DialogResizeHandles.vue'
@@ -39,13 +46,21 @@ interface HistView {
 }
 
 const TYPE_META: Record<string, { label: string; cls: string }> = {
-  summary: { label: '内容总结', cls: 't-summary' },
-  cues: { label: '文稿字幕', cls: 't-cues' },
-  map: { label: '思维导图', cls: 't-map' },
-  vocab: { label: '词汇表', cls: 't-vocab' },
+  summary: { get label() { return tr('player.ee74ffad') }, cls: 't-summary' },
+  cues: { get label() { return tr('player.8addd842') }, cls: 't-cues' },
+  map: { get label() { return tr('player.8c28124f') }, cls: 't-map' },
+  vocab: { get label() { return tr('player.35b9624a') }, cls: 't-vocab' },
 }
-const typeLabel = (t: string) => TYPE_META[t]?.label ?? t
+function typeMeta(t: string): { label: string; cls: string } {
+  return translationHistoryMeta(t) ?? TYPE_META[t] ?? { label: t, cls: '' }
+}
+const typeLabel = (t: string) => typeMeta(t).label
+const typeClass = (t: string) => typeMeta(t).cls
 const restorable = (t: string) => t === 'summary' || t === 'cues'
+function readonlyHint(t: string): string {
+  if (isTranslationHistoryType(t)) return tr('player.9f5e4240')
+  return tr('player.9a97585b')
+}
 
 const list = ref<HistItem[]>([])
 const loading = ref(false)
@@ -63,7 +78,7 @@ watch(visible, (v) => {
   void nextTick(() => rz.attach(dlgEl.value)) // 打开挂载（记忆开关开=应用记忆尺寸，关=默认尺寸）
   getTaskHistory(props.taskId)
     .then((r) => (list.value = r))
-    .catch((e) => ElMessage.error(e instanceof Error ? e.message : '加载历史失败'))
+    .catch((e) => ElMessage.error(e instanceof Error ? e.message : tr('player.de276cfe')))
     .finally(() => (loading.value = false))
 })
 
@@ -75,16 +90,18 @@ async function show(it: HistItem) {
   try {
     view.value = await getTaskHistoryContent(props.taskId, it.id)
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '读取历史内容失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('player.df585ce2'))
     activeId.value = null
   } finally {
     viewLoading.value = false
   }
 }
 
-const histSummaryHtml = computed(() =>
-  view.value?.type === 'summary' && view.value.text ? renderMd(view.value.text) : '',
-)
+const histSummaryHtml = computed(() => {
+  const t = view.value?.type ?? ''
+  if ((t === 'summary' || isSummaryTransType(t)) && view.value?.text) return renderMd(view.value.text)
+  return ''
+})
 
 /** 导图树形缩进行（防超长截 400 行） */
 const mapLines = computed(() => {
@@ -92,7 +109,7 @@ const mapLines = computed(() => {
   if (!tree) return []
   const out: string[] = []
   const walk = (n: { content: string; children?: unknown[] }, d: number) => {
-    out.push('　'.repeat(d) + (d ? '· ' : '') + n.content)
+    out.push('  '.repeat(d) + (d ? '· ' : '') + n.content)
     for (const c of (n.children ?? []) as { content: string; children?: unknown[] }[]) walk(c, d + 1)
   }
   walk(tree, 0)
@@ -110,15 +127,15 @@ const vocabGloss = (w: { senses?: { pos?: string; def?: string }[] }) =>
   (w.senses ?? [])
     .slice(0, 2)
     .map((x) => `${x.pos ? x.pos + ' ' : ''}${x.def ?? ''}`)
-    .join('；')
+    .join(tr('common.punct.semi'))
 
 async function restore(it: HistItem) {
   if (!view.value || restoring.value) return
-  const what = it.type === 'summary' ? '内容总结' : '文稿字幕'
+  const what = it.type === 'summary' ? tr('player.ee74ffad') : tr('player.8addd842')
   try {
-    await ElMessageBox.confirm(`将当前${what}替换为该历史版本？`, '恢复历史版本', {
-      confirmButtonText: '恢复',
-      cancelButtonText: '取消',
+    await ElMessageBox.confirm(tr('player.080445d1', [what]), tr('player.6d451c3b'), {
+      confirmButtonText: tr('player.aad79c14'),
+      cancelButtonText: tr('player.e2700635'),
       type: 'warning',
     })
   } catch {
@@ -128,20 +145,20 @@ async function restore(it: HistItem) {
   try {
     if (it.type === 'summary') {
       const md = view.value.text ?? ''
-      if (!md.trim()) throw new Error('该快照内容为空')
+      if (!md.trim()) throw new Error(tr('player.d61d60e3'))
       await saveTaskSummary(props.taskId, md)
-      ElMessage.success('总结已恢复，思维导图已同步更新')
+      ElMessage.success(tr('player.5e3022e9'))
       emit('restored', 'summary')
     } else {
       const cues = view.value.cues ?? []
-      if (!cues.length) throw new Error('该快照内容为空')
+      if (!cues.length) throw new Error(tr('player.d61d60e3'))
       await saveCues(props.taskId, cues)
-      ElMessage.success('文稿字幕已恢复，收藏与笔记已按时间就近重映射')
+      ElMessage.success(tr('player.627adf1f'))
       emit('restored', 'cues', cues)
     }
     visible.value = false
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '恢复失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('player.3ff813b4'))
   } finally {
     restoring.value = false
   }
@@ -154,13 +171,13 @@ async function restore(it: HistItem) {
       :persistent="false"
       ref="dlgEl"
       v-model="visible"
-      title="历史版本"
+      :title="$t('player.e57c5560')"
       :width="fullPage ? '100%' : '860px'"
       :fullscreen="fullPage"
       class="hist-dialog"
     >
       <template #header>
-        <span class="el-dialog__title" role="heading" aria-level="2">历史版本</span>
+        <span class="el-dialog__title" role="heading" aria-level="2">{{ $t('player.e57c5560') }}</span>
         <DialogMaxBtn :full="fullPage" @toggle="fullPage = !fullPage" />
       </template>
       <!-- 拖边缘/四角调整宽高（#22②）：全屏态不渲染（互斥） -->
@@ -169,7 +186,7 @@ async function restore(it: HistItem) {
         <div class="hist-list">
           <el-empty
             v-if="!loading && !list.length"
-            description="暂无历史版本（重构或编辑保存时自动快照）"
+            :description="$t('player.7a20e6cb')"
             :image-size="70"
           />
           <div
@@ -179,42 +196,42 @@ async function restore(it: HistItem) {
             :class="{ active: activeId === it.id }"
             @click="show(it)"
           >
-            <span class="hist-type" :class="TYPE_META[it.type]?.cls">{{ typeLabel(it.type) }}</span>
+            <span class="hist-type" :class="typeClass(it.type)">{{ typeLabel(it.type) }}</span>
             <span class="hist-time">{{ new Date(it.createdAt).toLocaleString('zh-CN', { hour12: false }) }}</span>
             <span class="hist-size">{{ it.size != null ? humanSize(it.size) : '' }}</span>
           </div>
         </div>
         <div class="hist-view" v-loading="viewLoading">
-          <el-empty v-if="!view" description="点左侧条目查看内容" :image-size="70" />
+          <el-empty v-if="!view" :description="$t('player.0f338a20')" :image-size="70" />
           <template v-else>
             <div class="hist-view-head">
-              <span class="hist-type" :class="TYPE_META[view.type]?.cls">{{ typeLabel(view.type) }}</span>
+              <span class="hist-type" :class="typeClass(view.type)">{{ typeLabel(view.type) }}</span>
               <el-button
                 v-if="restorable(view.type)"
                 type="primary"
                 size="small"
                 :loading="restoring"
                 @click="restore(list.find((x) => x.id === activeId)!)"
-              >恢复此版本</el-button>
-              <span v-else class="muted" style="font-size: 12px">派生产物仅支持查看：导图可由总结重解、词汇表随文稿再生</span>
+              >{{ $t('player.5756efd3') }}</el-button>
+              <span v-else class="muted" style="font-size: 12px">{{ readonlyHint(view.type) }}</span>
             </div>
-            <!-- 内容总结：Markdown 渲染 -->
-            <div v-if="view.type === 'summary'" class="summary-prose hist-prose" v-html="histSummaryHtml" />
+            <!-- 内容总结 / 总结译文：Markdown 渲染（译文只读） -->
+            <div v-if="view.type === 'summary' || isSummaryTransType(view.type)" class="summary-prose hist-prose" v-html="histSummaryHtml" />
             <!-- 文稿字幕：句子列表 -->
             <div v-else-if="view.type === 'cues'" class="hist-scroll">
-              <div class="muted" style="margin-bottom: 6px">共 {{ view.cues?.length ?? 0 }} 句</div>
+              <div class="muted" style="margin-bottom: 6px">{{ $t('player.a7ebb888') }} {{ view.cues?.length ?? 0 }} {{ $t('player.cb8b3f28') }}</div>
               <div v-for="(c, i) in (view.cues ?? []).slice(0, 200)" :key="i" class="hist-cue">
                 <span class="muted">{{ fmtCueTime(c.s) }}</span>{{ c.t }}
               </div>
-              <div v-if="(view.cues?.length ?? 0) > 200" class="muted">…仅显示前 200 句（恢复时不截断）</div>
+              <div v-if="(view.cues?.length ?? 0) > 200" class="muted">{{ $t('player.1dafe487') }}</div>
             </div>
-            <!-- 思维导图：树形缩进 -->
-            <div v-else-if="view.type === 'map'" class="hist-scroll">
+            <!-- 导图 / 导图译文：树形缩进（译文只读） -->
+            <div v-else-if="view.type === 'map' || isMapTransType(view.type)" class="hist-scroll">
               <div v-for="(l, i) in mapLines" :key="i" class="hist-map-line">{{ l }}</div>
             </div>
             <!-- 词汇表：词条列表 -->
             <div v-else-if="view.type === 'vocab'" class="hist-scroll">
-              <div class="muted" style="margin-bottom: 6px">共 {{ view.vocab?.words?.length ?? 0 }} 词</div>
+              <div class="muted" style="margin-bottom: 6px">{{ $t('player.a7ebb888') }} {{ view.vocab?.words?.length ?? 0 }} {{ $t('player.90ce72d4') }}</div>
               <div v-for="(w, i) in (view.vocab?.words ?? []).slice(0, 200)" :key="i" class="hist-cue">
                 <b>{{ w.word }}</b> <span class="muted">{{ vocabGloss(w) }}</span>
               </div>
@@ -299,6 +316,16 @@ async function restore(it: HistItem) {
 .hist-type.t-vocab {
   background: rgba(168, 85, 247, 0.16);
   color: #9333ea;
+}
+.hist-type.t-summary-trans {
+  background: rgba(59, 130, 246, 0.1);
+  color: #2563eb;
+  box-shadow: inset 0 0 0 1px rgba(59, 130, 246, 0.35);
+}
+.hist-type.t-map-trans {
+  background: rgba(245, 158, 11, 0.1);
+  color: #b45309;
+  box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.4);
 }
 .hist-time {
   flex: 1;

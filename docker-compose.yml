@@ -100,6 +100,7 @@ services:
       VID2NOTE_YTDLP_PROXY: ${VID2NOTE_YTDLP_PROXY:-}
       VID2NOTE_YTDLP_POT_URL: http://bgutil-provider:4416
       VID2NOTE_CORS_ORIGINS: ${VID2NOTE_CORS_ORIGINS:-}
+      VID2NOTE_COOKIE_SECURE: ${VID2NOTE_COOKIE_SECURE:-false}
     volumes:
       - app-data:/data
       # 可选：本地媒体库引用宿主机目录（按需改为你的视频目录；Linux/Mac 改成 /path:/mnt/d）
@@ -117,8 +118,9 @@ services:
     depends_on:
       - server
     ports:
-      # 默认只绑本机回环：开源版无登录鉴权，不要直接暴露到公网。
-      # 手机/平板局域网访问时，取消下面 0.0.0.0 那行注释（防火墙需放行端口）。
+      # 默认只绑本机回环（本机免配对鉴权），不要直接暴露到公网。
+      # 手机/平板局域网访问时，取消下面 0.0.0.0 那行注释（防火墙需放行端口），
+      # 非本机设备首次访问需用电脑端「AI 悬浮球右键 → 手机连接」或「设置 → 设备配对」生成的配对码完成配对。
       - "127.0.0.1:${HTTP_PORT:-8080}:80"
       # - "0.0.0.0:${HTTP_LAN_PORT:-8801}:80"
     volumes:

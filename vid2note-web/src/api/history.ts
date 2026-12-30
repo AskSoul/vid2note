@@ -12,6 +12,9 @@ export interface HistoryItemVO {
   position: number | null
   watchedAt: string
   device: string | null
+  /** 任务作者名 / 来源平台（2026-12-17 历史页参考图二改版；旧后端无字段时为 null） */
+  authorName?: string | null
+  platform?: string | null
 }
 
 export interface HistoryPageVO {

@@ -110,6 +110,7 @@ public class VideoMuxService {
             case "instagram" -> "https://www.instagram.com/";
             case "facebook" -> "https://www.facebook.com/";
             case "bilibili", "xhs" -> "https://www.bilibili.com/";
+            case "wechat_finder" -> "https://channels.weixin.qq.com/";
             case "generic" -> null;
             default -> null;
         };

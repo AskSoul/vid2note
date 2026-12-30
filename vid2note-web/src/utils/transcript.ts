@@ -1,4 +1,5 @@
 import type { Cue } from '@/api/types'
+import { t as tr } from '@/i18n'
 
 /**
  * 文稿句子重组：后端规整保证句末标点（。！？…，可带收尾引号）只出现在 cue 结尾，
@@ -252,7 +253,7 @@ export function applyPickRange(
     if (o > hi) hi = o
   }
   if (hi - lo + 1 > maxCount) {
-    return { ok: false, msg: `一次最多选择 ${maxCount} 句字幕` }
+    return { ok: false, msg: tr('ui.5f4a9b53', [maxCount]) }
   }
   const next = new Set<number>()
   for (let i = lo; i <= hi; i++) next.add(sentences[i].startIdx)

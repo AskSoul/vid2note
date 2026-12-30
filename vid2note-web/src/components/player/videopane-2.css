@@ -1,0 +1,620 @@
+.m-seek .seek-knob {
+  opacity: 1;
+  width: 12px;
+  height: 12px;
+}
+/* 横屏触屏（两列，面板底=屏幕底、下方无板块可溢出）：轨道中心回 6px=圆点完整相切收在屏内，
+   功能行同步上移与圆点拉开距离（2026-11-15：原 7px 贴住圆点顶缘，现 16px 留出间隙；
+   .m-seek/.mobile-ctl 仅触屏渲染，桌面不受此 MQ 影响） */
+@media (orientation: landscape) {
+  .video-pane.mobile-ctl .m-seek .seek-track { top: 0; }
+  .video-pane.mobile-ctl .custom-controls { bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+}
+/* 竖屏全屏（video-full，面板=整屏）：同横屏口径 */
+.video-pane.video-full-mode .m-seek .seek-track { top: 0; }
+.video-pane.video-full-mode.mobile-ctl .custom-controls { bottom: calc(env(safe-area-inset-bottom, 0px) + 16px); }
+/* 手机端控制条重排：功能行 = ⏯ · (学习功能) · 学习模式 · ⚙更多 · ⛶；其余桌面项隐藏（内容进 ⚙更多） */
+.mobile-ctl .custom-controls {
+  /* 功能行上移与进度条拉开距离（2026-11-15 用户反馈「图标离进度条太近」）：
+     原 3px 贴住圆点顶缘，现抬到 14px——圆点顶缘 12px 之上留出明显间隙 */
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
+  padding-bottom: 0;
+  /* 去掉黑色渐变透明背景（2026-11-15 用户需求：功能行背后那条渐变黑膜不要了，
+     图标直接浮在画面上）；桌面控制条渐变保留 */
+  background: none;
+}
+.mobile-ctl .ctl-row .ctl-btn {
+  display: none; /* 上一句/下一句收进 ⚙更多（文案区句菜单/快捷键仍可用） */
+}
+.mobile-ctl .ctl-row .ctl-btn.play-btn {
+  display: inline-flex;
+}
+/* 时间显示在功能行播放键右侧（YouTube 式，二轮反馈）；桌面项（清晰度/倍速/字幕弹层、音量/设置）收进 ⚙更多 */
+.mobile-ctl .ctl-row .quality-pop,
+.mobile-ctl .ctl-row .quality-label,
+.mobile-ctl .ctl-row .ctl-rate,
+.mobile-ctl .ctl-row .ctl-vol,
+.mobile-ctl .ctl-row .ctl-set {
+  display: none;
+}
+/* #44/#2026-12-05 修复：桌面/手机各一个 pip 按钮——
+   默认（桌面）只显示 .desktop-pip，隐藏手机版 .pip-mobile；
+   .mobile-ctl 形态（手机竖屏/横屏触屏）反过来。原来手机按钮类名也叫 mobile-ctl，
+   与根节点形态类同名 → 两条规则互相污染，手机上出现两个小窗图标。 */
+.pip-mobile {
+  display: none;
+}
+.mobile-ctl .ctl-row .desktop-pip {
+  display: none;
+}
+.mobile-ctl .ctl-row .pip-mobile {
+  display: inline-flex;
+}
+/* 功能图标加大（2026-11-14 用户需求）：手机端 bar-icon 1.6em（基准 ~11px→图标 ~19px），
+   横向 padding 微收防 320px 窄屏学习态溢出；2026-11-15 CtlIcon 默认 1.2→1.3em 后按 1.45em 补偿，
+   手机端图标视觉尺寸保持不变（电脑端加大不受此补偿影响） */
+.mobile-ctl .bar-btn.bar-icon {
+  font-size: 1.45em;
+  padding: 0.3em 0.35em;
+}
+/* ---------- B 站式控制条（em 相对 --ctl 基准字号缩放，随窗口同比例变化） ---------- */
+.custom-controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  /* 手势条/全面屏安全区：控制条贴屏底会被系统手势条遮住下半截（真机反馈「功能没展示完整」） */
+  bottom: env(safe-area-inset-bottom, 0px);
+  z-index: 5;
+  padding: 0 0.9em 0.3em;
+  font-size: clamp(11px, 1.8cqw, 26px);
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.75));
+}
+/* 细进度条：hover 变粗 + 圆点 + 时间气泡，缓冲条灰白 */
+.seek-wrap {
+  position: relative;
+  height: 1.1em;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  /* 触屏拖进度条时阻止页面滚动/双击缩放，保证 Pointer 事件连续 */
+  touch-action: none;
+}
+.seek-track {
+  position: relative;
+  width: 100%;
+  height: max(2px, 0.24em);
+  background: rgba(255, 255, 255, 0.25);
+  border-radius: 2px;
+  transition: height 0.15s ease;
+}
+.seek-wrap:hover .seek-track {
+  height: max(3px, 0.38em);
+}
+.seek-buffered {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(255, 255, 255, 0.35);
+  border-radius: 2px;
+}
+.seek-played {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--v2n-accent, #3b82f6);
+  border-radius: 2px;
+}
+.seek-knob {
+  position: absolute;
+  top: 50%;
+  width: 0.95em;
+  height: 0.95em;
+  border-radius: 50%;
+  background: #fff;
+  transform: translate(-50%, -50%);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.4);
+}
+.seek-wrap:hover .seek-knob {
+  opacity: 1;
+}
+.seek-tip {
+  position: absolute;
+  bottom: 1.2em;
+  transform: translateX(-50%);
+  background: rgba(0, 0, 0, 0.8);
+  color: #fff;
+  font-size: 0.92em;
+  line-height: 1;
+  padding: 0.3em 0.6em;
+  border-radius: 4px;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.ctl-row {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  /* ★2026-12-05-2 用户要求「调整宽度时进度条功能不要被挤得换行显示」：
+     控制条恒为单行——不换行，靠容器查询分级缩小字号/间距/隐藏次要控件来腾空间。
+     原来 flex-wrap:wrap（#46 为「换行也完整可见」而设）会让用户拖窄分栏时图标折到第二行；
+     改为 nowrap 后，若极限窄仍溢出，由 §容器查询 逐级让位（清晰度/总时长/音量依次隐藏）。 */
+  flex-wrap: nowrap;
+  min-height: 2.6em;
+  padding-block: 0.15em;
+}
+.ctl-btn {
+  background: none;
+  border: none;
+  color: #fff;
+  font-size: 1.25em;
+  cursor: pointer;
+  width: 2.3em;
+  padding: 0;
+  line-height: 1;
+}
+.play-btn {
+  font-size: 1.45em;
+  width: 2.8em;
+}
+.time {
+  color: #d7dbe4;
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  margin-left: 0.3em;
+}
+.quality-label {
+  color: #d7dbe4;
+  font-size: 1em;
+  white-space: nowrap;
+  padding: 0 0.6em;
+  cursor: default;
+}
+.bar-spacer {
+  flex: 1;
+}
+.bar-btn {
+  background: none;
+  border: none;
+  color: #d7dbe4;
+  font-size: 1em;
+  padding: 0.3em 0.6em;
+  cursor: pointer;
+  white-space: nowrap;
+  border-radius: 4px;
+  line-height: 1;
+}
+.bar-btn:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.12);
+}
+.bar-icon {
+  /* 1.15→1.2em（2026-11-15 用户需求「功能图标稍微大一些」，叠加 CtlIcon 默认 1.2→1.3em ≈ +13%） */
+  font-size: 1.2em;
+  text-align: center;
+  letter-spacing: 0;
+}
+/* ---------- 图标动效：悬浮播放心跳式扩张收缩（放大→回落→轻弹→保持微放大），
+ * 按下快速收缩、松手过冲回弹；功能激活变色+激活心跳 ---------- */
+.ctl-svg {
+  display: block;
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.ctl-btn:hover .ctl-svg,
+.bar-btn:hover .ctl-svg {
+  transform: scale(1.05);
+  animation: ctl-hover-pulse 0.45s ease;
+}
+.ctl-btn:active .ctl-svg,
+.bar-btn:active .ctl-svg {
+  animation: none;
+  transform: scale(0.84);
+  transition-duration: 0.08s;
+}
+.bar-btn.active {
+  color: var(--v2n-accent, #3b82f6);
+}
+/* 激活心跳写在 :hover 之后：悬停在已激活按钮上时优先播激活心跳 */
+.bar-btn.active .ctl-svg {
+  animation: ctl-heartbeat 0.55s ease;
+}
+@keyframes ctl-hover-pulse {
+  0% {
+    transform: scale(1);
+  }
+  35% {
+    transform: scale(1.25);
+  }
+  70% {
+    transform: scale(0.96);
+  }
+  100% {
+    transform: scale(1.05);
+  }
+}
+@keyframes ctl-heartbeat {
+  0% {
+    transform: scale(1);
+  }
+  28% {
+    transform: scale(1.38);
+  }
+  52% {
+    transform: scale(0.86);
+  }
+  74% {
+    transform: scale(1.14);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+/* 学习功能按钮间距略收（一排 5 个 + 全屏） */
+.learn-ctl {
+  padding: 0.3em 0.45em;
+}
+/* AB 复读 hover 菜单 */
+.ab-menu {
+  min-width: 11em;
+}
+.ab-menu-range {
+  display: block;
+  padding: 0.4em 1.35em 0.55em;
+  font-size: 0.92em;
+  color: #8b93a5;
+  white-space: nowrap;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 0.3em;
+}
+/* 控制条深色气泡提示（替代原生 title 白框） */
+.ctl-btn,
+.bar-btn {
+  position: relative;
+}
+/* 控制条 data-tip 提示气泡已整体移除（2026-11-15 用户需求：hover 不展开面板也不显示提示，
+   点击才是唯一交互；data-tip 属性保留在 DOM 便于日后恢复） */
+/* ---------- 窄面板（竖屏视频）渐进收纳次要控件，保证核心控制完整可见 ---------- */
+/* ≤500px：清晰度让位（.pop-wrap.quality-pop 提高特异性——后面的 .pop-wrap{display:flex} 会同特异性覆盖 display:none） */
+@container (max-width: 500px) {
+  .quality-label,
+  .pop-wrap.quality-pop {
+    display: none;
+  }
+}
+/* ≤520px：收紧间距（宽屏按钮已移入设置弹层，2026-11-15） */
+@container (max-width: 520px) {
+  .ctl-row {
+    gap: 0.15em;
+  }
+  .bar-btn {
+    padding: 0.3em 0.45em;
+  }
+}
+/* 窄视频容器（手机横屏两列左列 / 板块态视频区 / 桌面窄分栏）：控制条字号与间距略降，
+   保功能按钮尽量单行放下（配合触屏/板块态的短清晰度标签）；换行行仍完整可见（bottom 锚定） */
+@container (max-width: 700px) {
+  .custom-controls {
+    font-size: clamp(10px, 1.6cqw, 20px);
+  }
+  .ctl-row {
+    gap: 7px;
+  }
+}
+/* ≤430px：总时长让位（网页全屏保留——iPhone 不支持系统全屏，网页全屏是手机的主要全屏方式） */
+@container (max-width: 430px) {
+  .time-dur {
+    display: none;
+  }
+}
+/* ≤360px：字号进一步缩小，音量图标让位（系统音量仍可调；网页全屏已移入设置弹层，2026-11-15） */
+@container (max-width: 360px) {
+  .custom-controls {
+    font-size: clamp(9px, 1.7cqw, 11px);
+  }
+  .btn-vol {
+    display: none;
+  }
+}
+/* ★2026-12-05-2：控制条改 nowrap 后的兜底让位阶梯——窄到放不下时继续收，绝不换行。
+   （桌面桌面端拖窄分栏会走到这些档；手机端 mobile-ctl 早已把桌面项收进 ⚙更多，不受影响） */
+@container (max-width: 320px) {
+  .ctl-row {
+    gap: 0.12em;
+  }
+  .bar-btn {
+    padding: 0.25em 0.3em;
+  }
+  .time {
+    margin-left: 0.1em;
+  }
+}
+@container (max-width: 280px) {
+  /* 再窄：播放键右边的时间让位（进度条上另有时间气泡），保全部功能图标 */
+  .ctl-row > .time {
+    display: none;
+  }
+  .custom-controls {
+    font-size: clamp(8.5px, 1.75cqw, 10px);
+  }
+}
+@container (max-width: 240px) {
+  /* 极限窄：倍速文字让位（仍可从 ⚙更多/设置进入），保住播放/字幕/画中画/设置四件 */
+  .pop-wrap.ctl-rate {
+    display: none;
+  }
+}
+/* 悬浮弹出菜单（倍速/字幕/音量/设置），展开在按钮上方 */
+.pop-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.pop-menu {
+  position: absolute;
+  bottom: calc(100% + 0.75em);
+  right: 0;
+  background: rgba(22, 24, 30, 0.96);
+  border-radius: 0.6em;
+  padding: 0.45em 0;
+  min-width: 8em;
+  z-index: 30;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+/* 隐形桥：覆盖菜单与按钮之间的空隙，鼠标从按钮移入菜单不会中途触发 mouseleave 而关菜单 */
+.pop-menu::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -0.75em;
+  height: 0.75em;
+}
+.pop-item {
+  display: block;
+  width: 100%;
+  background: none;
+  border: none;
+  color: #d7dbe4;
+  font-size: 1em;
+  padding: 0.6em 1.35em;
+  cursor: pointer;
+  text-align: left;
+  line-height: 1.4;
+  white-space: nowrap; /* 清晰度等长文案单行显示（菜单锚定按钮右缘，超宽自动向左伸展） */
+}
+.pop-item:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+.pop-item.active {
+  color: var(--v2n-accent, #3b82f6);
+}
+/* 字幕组（设置弹层顶部，2026-11-15 自原「字幕」独立弹层移入）：翻译中提示 */
+.sub-busy {
+  color: #8b93a5;
+  font-size: 0.85em;
+  margin-left: 0.25em;
+}
+/* 双语开关行：标签加重 + 胶囊滑块（替代原生 checkbox） */
+.sub-dual-row {
+  padding: 0.45em 1.2em;
+  font-weight: 500;
+}
+.sub-dual-row input[type='checkbox'] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 2.3em;
+  height: 1.25em;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+  position: relative;
+  cursor: pointer;
+  transition: background 0.18s ease;
+  flex-shrink: 0;
+  margin: 0;
+  outline: none;
+}
+.sub-dual-row input[type='checkbox']::after {
+  content: '';
+  position: absolute;
+  top: 0.15em;
+  left: 0.15em;
+  width: 0.95em;
+  height: 0.95em;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  transition: transform 0.18s ease;
+}
+.sub-dual-row input[type='checkbox']:checked {
+  background: var(--v2n-accent, #3b82f6);
+}
+.sub-dual-row input[type='checkbox']:checked::after {
+  transform: translateX(1.05em);
+}
+.sub-lang-row {
+  display: flex;
+  align-items: center;
+  gap: 0.3em;
+  padding: 0.35em 1.2em 0.55em;
+}
+.sub-lang-label {
+  font-size: 0.9em;
+  color: #8b93a5;
+  margin-right: 0.4em;
+  white-space: nowrap;
+}
+.sub-lang-opt {
+  background: none;
+  border: none;
+  color: #d7dbe4;
+  font-size: 0.92em;
+  padding: 0.2em 0.55em;
+  border-radius: 999px;
+  cursor: pointer;
+  line-height: 1.3;
+  white-space: nowrap;
+  transition: background 0.15s ease;
+}
+.sub-lang-opt:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+/* 选中态：底色药丸（比纯变色更醒目） */
+.sub-lang-opt.active {
+  color: #fff;
+  background: color-mix(in srgb, var(--v2n-accent, #3b82f6) 38%, transparent);
+}
+/* 双语关闭时副字幕行整行置灰不可点（保留高亮标记便于开启后辨认当前选择） */
+.sub-lang-opt:disabled {
+  pointer-events: none;
+  opacity: 0.45;
+}
+.sub-lang-opt.active:disabled {
+  opacity: 0.8;
+}
+/* 音量：竖向滑条 + 数值（B 站样式） */
+.vol-pop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.6em;
+  padding: 0.9em 0.6em;
+  min-width: 3em;
+  right: 4px;
+}
+.vol-num {
+  color: #d7dbe4;
+  font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
+}
+.vol-range {
+  writing-mode: vertical-lr;
+  direction: rtl;
+  width: 0.3em;
+  height: 6.8em;
+  accent-color: var(--v2n-accent, #3b82f6);
+  cursor: pointer;
+}
+/* 设置面板（2026-11-15 扩容：字幕组+同步滚动/词块标注/画中画/宽屏/网页全屏移入，分组间加分隔线） */
+.set-menu {
+  min-width: 12.8em;
+  padding: 0.6em 0;
+  /* 字幕组+三段开关较高：矮面板（板块态/手机横屏两列）限高滚动防溢出屏幕顶 */
+  max-height: min(30em, 72vh);
+  overflow-y: auto;
+}
+/* 设置面板分组标题（字幕） */
+.set-title {
+  font-size: 0.85em;
+  color: #8b93a5;
+  padding: 0.2em 1.2em 0.3em;
+}
+/* 「更多选项」入口行（右箭头）与二级页「返回设置」行（左箭头）——
+   button 元素须重置默认样式（浅色 buttonface 底+内联宽度会破坏 set-row 行式布局，用户截图反馈） */
+/* #33 画中画「离开自动开启」在常驻关闭时置灰（仅①开启时生效） */
+.set-row-disabled {
+  opacity: 0.45;
+}
+.set-row.more-row {
+
+  width: 100%;
+  background: none;
+  border: none;
+  text-align: left;
+  outline: none;
+  color: #d7dbe4;
+  font-size: 1em;
+}
+.set-row.more-row .more-arrow {
+  color: #8b93a5;
+  font-size: 1em;
+}
+.set-row.more-row:hover .more-arrow {
+  color: #fff;
+}
+.set-row.more-row.back-row {
+  justify-content: flex-start;
+  gap: 0.45em;
+  font-weight: 500;
+}
+/* 音量面板静音行（点击图标展开面板后可一键静音；原来图标点击=静音） */
+.vol-pop .vol-mute {
+  border: none;
+  background: none;
+  color: #d7dbe4;
+  font-size: 0.92em;
+  padding: 0.3em 0.9em;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.vol-pop .vol-mute:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+.vol-pop .vol-mute.active {
+  color: var(--v2n-accent, #3b82f6);
+}
+.set-sep {
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  margin: 0.35em 0;
+}
+.set-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1.3em;
+  padding: 0.65em 1.2em;
+  color: #d7dbe4;
+  font-size: 1em;
+  cursor: pointer;
+  user-select: none;
+}
+.set-row:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.set-row input[type='checkbox'] {
+  accent-color: var(--v2n-accent, #3b82f6);
+  cursor: pointer;
+}
+
+/* ---------- 手机横屏（横向且高≤500px）：默认上限 100vh-250px 在矮视口只剩 ~125px，
+   改按顶栏 42px + 布局余量计算；仅影响三区内嵌布局（全屏/网页全屏有 100vw/100dvh 覆盖） ---------- */
+@media (orientation: landscape) and (max-height: 500px) {
+  .video-pane {
+    --video-max-h: calc(100vh - 120px);
+  }
+  /* 手机横屏两列布局下视频面板只剩 ~350px 宽，容器查询会把倍速/字幕/设置/音量/画中画/全屏
+     等按钮收纳隐藏（竖屏窄面板的渐进收纳策略）——横屏想用全部功能却找不到按钮（2026-11-04
+     真机反馈「进度条功能显示不完整」）。横屏恢复这些按钮。
+     2026-12-05-2：用户要求控制条不换行 —— 原 flex-wrap:wrap 改 nowrap，靠下方字号/间距收紧兜底。 */
+  .video-pane .ctl-row {
+    flex-wrap: nowrap;
+  }
+  /* 需求5（2026-11-13）：mobile-ctl（竖屏窄屏/横屏）下桌面项已全部收进 ⚙更多面板，
+     这里只对非 mobile-ctl 形态恢复按钮（旧 2026-11-04 横屏恢复规则会被手机态覆盖） */
+  .video-pane:not(.mobile-ctl) .time-dur,
+  .video-pane:not(.mobile-ctl) .btn-vol,
+  .video-pane:not(.mobile-ctl) .pop-wrap.quality-pop {
+    display: flex;
+  }
+  .video-pane:not(.mobile-ctl) .quality-label {
+    display: inline;
+  }
+  /* 时间已在功能行播放键右侧显示（需求5 二轮：时间不再隐藏） */
+  .video-pane .ctl-row {
+    gap: 5px;
+  }
+  .video-pane .bar-btn {
+    padding-inline: 0.3em;
+  }
+  .video-pane .ctl-btn {
+    padding-inline: 0.2em;
+  }
+}
+

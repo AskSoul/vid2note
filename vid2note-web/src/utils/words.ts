@@ -11,7 +11,7 @@ export interface WordToken {
   word: boolean
 }
 
-const WORD_RE = /[A-Za-z][A-Za-z'’\-]*/g
+const WORD_RE = /[A-Za-z][A-Za-z'’-]*/g
 
 /** 日语功能词（助词/助动词/指示词/形式名词）：不参与查词与挖空，保留句子结构可读 */
 export const JA_FUNCTION_WORDS = new Set([
@@ -73,7 +73,7 @@ function splitJa(text: string): WordToken[] {
     const t = s.segment
     if (!t) continue
     // 拉丁词（AI/IT 等）照常可查；日语片段按内容词规则；空白/标点不可查
-    const word = isJaWord(t) || (/^[A-Za-z][A-Za-z'’\-]*$/.test(t) && t.length > 1)
+    const word = isJaWord(t) || (/^[A-Za-z][A-Za-z'’-]*$/.test(t) && t.length > 1)
     out.push({ text: t, word })
   }
   return out
@@ -83,8 +83,8 @@ function splitJa(text: string): WordToken[] {
 export function isLookupable(token: string, lang?: string | null): boolean {
   if (lang === 'ja') {
     if (!token) return false
-    if (/^[A-Za-z][A-Za-z'’\-]*$/.test(token)) return token.length > 1
+    if (/^[A-Za-z][A-Za-z'’-]*$/.test(token)) return token.length > 1
     return isJaWord(token)
   }
-  return /^[A-Za-z][A-Za-z'’\-]*$/.test(token) && token.length > 1
+  return /^[A-Za-z][A-Za-z'’-]*$/.test(token) && token.length > 1
 }

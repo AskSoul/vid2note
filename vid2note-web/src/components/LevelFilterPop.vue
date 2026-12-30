@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, watch } from 'vue'
 import { AlarmClock, CircleCheck, Filter } from '@element-plus/icons-vue'
 import { PLATFORM_LABELS } from '@/api/types'
@@ -65,7 +66,7 @@ const platformFiltered = computed(() => platforms.value.length > 0 && platforms.
 const platformSummary = computed(() => {
   const sel = platforms.value
   if (!platformFiltered.value) return ''
-  return sel.length === 1 ? (PLATFORM_LABELS[sel[0]] ?? sel[0]) : '多平台'
+  return sel.length === 1 ? (PLATFORM_LABELS[sel[0]] ?? sel[0]) : tr('ui.f3d66478')
 })
 function togglePlatform(key: string) {
   const i = platforms.value.indexOf(key)
@@ -95,7 +96,7 @@ const options = computed<LevelOption[]>(() =>
 
 /** 选中难度行的按钮文本（跟随设置形态：star=五星 / plain=白话 / cefr=原档字母） */
 function levelOptionText(key: string): string {
-  if (key === 'none') return '未分级' // 存量 URL/快照兼容（2026-11-20 起 UI 无该行，仅保证旧筛选态可读可清）
+  if (key === 'none') return tr('ui.1466dfa1') // 存量 URL/快照兼容（2026-11-20 起 UI 无该行，仅保证旧筛选态可读可清）
   const n = Number((key.match(/^star(\d)$/) || [])[1])
   if (!n) return ''
   if (mode.value === 'star') return starsOf(n)
@@ -105,11 +106,11 @@ function levelOptionText(key: string): string {
 
 /** 语言档选项（2026-12-06）：值与 video_task.lang 严格一致 + none=未检测 */
 const LANG_OPTIONS = [
-  { key: 'zh', label: '中文' },
-  { key: 'en', label: '英文' },
-  { key: 'ja', label: '日文' },
-  { key: 'ko', label: '韩文' },
-  { key: 'none', label: '未检测' },
+  { key: 'zh', get label() { return tr('ui.4825102b') } },
+  { key: 'en', get label() { return tr('ui.945099c9') } },
+  { key: 'ja', get label() { return tr('ui.e0aded8e') } },
+  { key: 'ko', get label() { return tr('ui.da3130bf') } },
+  { key: 'none', get label() { return tr('ui.f180883d') } },
 ]
 
 /** 按钮选中态文本：筛选 · 平台+语言+难度+时长+可商用（在选的才拼 +） */
@@ -122,8 +123,8 @@ const label = computed(() => {
   if (lv) parts.push(lv)
   const d = DUR_FILTER_OPTIONS.find((o) => o.key === dur.value)
   if (d) parts.push(d.label)
-  if (cc.value) parts.push('可商用')
-  return parts.length ? `筛选 · ${parts.join('+')}` : '筛选'
+  if (cc.value) parts.push(tr('ui.0323ef17'))
+  return parts.length ? tr('ui.a884e7bc', [parts.join('+')]) : tr('ui.6bbea999')
 })
 const active = computed(() => !!lang.value || !!level.value || !!dur.value || cc.value || platformFiltered.value)
 
@@ -167,7 +168,7 @@ function clearAll() {
       <button class="filter-btn" :class="{ active }" type="button">
         <el-icon :size="14"><Filter /></el-icon>
         <span class="filter-label">{{ label }}</span>
-        <span v-if="active" class="filter-x" title="清除筛选" @click.stop="clearAll">×</span>
+        <span v-if="active" class="filter-x" :title="$t('ui.579420c3')" @click.stop="clearAll">×</span>
       </button>
     </template>
     <div class="lv-pop">
@@ -226,7 +227,7 @@ function clearAll() {
           </button>
           <button v-if="showCc" type="button" class="lv-opt cc-opt" :class="{ active: cc }" @click="cc = !cc">
             <span class="lv-opt-badge">
-              <span class="cc-label"><el-icon :size="13"><CircleCheck /></el-icon>可商用（CC 署名）</span>
+              <span class="cc-label"><el-icon :size="13"><CircleCheck /></el-icon>{{ $t('ui.c40e56df') }}</span>
             </span>
             <span v-if="typeof props.counts['cc'] === 'number'" class="lv-opt-count">{{ props.counts['cc'] }}</span>
           </button>
@@ -235,9 +236,9 @@ function clearAll() {
              15 个平台单列太高 → 列内两列网格；列顶工具行恒显（列表本身不滚动，矮屏交给弹层整体） -->
         <div v-if="showPlatform" class="lv-col plat-col">
           <div class="plat-tools">
-            <button type="button" title="勾选全部平台（=不限平台）" @click="selectAllPlatforms">全选</button>
+            <button type="button" :title="$t('ui.cc84f35c')" @click="selectAllPlatforms">{{ $t('ui.98d94301') }}</button>
             <span class="plat-tools-sep">/</span>
-            <button type="button" title="取消全部勾选（=不限平台）" @click="clearPlatforms">取消全选</button>
+            <button type="button" :title="$t('ui.69a08581')" @click="clearPlatforms">{{ $t('ui.69ab37ab') }}</button>
           </div>
           <div class="plat-list">
             <button
@@ -255,10 +256,10 @@ function clearAll() {
           </div>
         </div>
       </div>
-      <button type="button" class="lv-clear" :disabled="!active" @click="clearAll">清除筛选</button>
+      <button type="button" class="lv-clear" :disabled="!active" @click="clearAll">{{ $t('ui.579420c3') }}</button>
       <!-- #16 C 组展示层（2026-12-08）：难度不只一个星——卡片难度徽标悬停可看「词汇/语速/听力」三维拆解，
            这里给一句说明，让用户知道「词简单但听着难」是被单独量化的。 -->
-      <div class="lv-hint">难度徽标悬停可看 <b>词汇 / 语速 / 听力</b> 三个子维度（词简单但语速快、行话多的素材会体现为听力星更高）</div>
+      <div class="lv-hint">{{ $t('ui.71c45fcc') }} <b>{{ $t('ui.9c5afc26') }}</b> {{ $t('ui.19b945b6') }}</div>
     </div>
   </el-popover>
 </template>

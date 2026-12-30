@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 /** 秒 → mm:ss / h:mm:ss */
 export function shortTime(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds))
@@ -20,5 +21,5 @@ export function humanSize(bytes: number): string {
 /** 「11月6日 14:30」式时间标签（批量链接/本地视频自动分组命名用） */
 export function dateLabel(d = new Date()): string {
   const p = (n: number) => String(n).padStart(2, '0')
-  return `${d.getMonth() + 1}月${d.getDate()}日 ${p(d.getHours())}:${p(d.getMinutes())}`
+  return tr('ui.92e5bff2', [d.getMonth() + 1, d.getDate(), p(d.getHours()), p(d.getMinutes())])
 }

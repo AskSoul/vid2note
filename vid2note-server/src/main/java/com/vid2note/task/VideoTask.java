@@ -20,6 +20,11 @@ public class VideoTask {
     public static final String SCOPE_USER = "user";
     public static final String SCOPE_PLATFORM = "platform";
 
+    /** 任务来源（2026-12-26）：manual=工作台普通任务，channel=频道订阅生成，collection=合集订阅生成 */
+    public static final String ORIGIN_MANUAL = "manual";
+    public static final String ORIGIN_CHANNEL = "channel";
+    public static final String ORIGIN_COLLECTION = "collection";
+
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long userId;
@@ -49,8 +54,16 @@ public class VideoTask {
     /** 笔记页层内顺序（2026-12-06 分组隔离）：独立于 boardOrder——笔记页拖拽排序不影响工作台。 */
     @com.baomidou.mybatisplus.annotation.TableField(updateStrategy = com.baomidou.mybatisplus.annotation.FieldStrategy.IGNORED)
     private Integer notesBoardOrder;
-    /** 总结模板：null=默认五段模板，-1=内置灵活总结，>0=自定义模板 summary_template.id */
+    /** 总结模板：null=标准总结，-1=内置灵活总结，>0=自定义模板 summary_template.id */
     private Long templateId;
+    /** 单任务级「不要总结」（#93 2026-12-20）：1=跳过 AI 总结与导图（保留文稿/词汇），不影响账号级「仅生成文稿」开关 */
+    private Integer skipSummary;
+    /** 任务来源：manual / channel / collection（默认 manual；移入工作台后彻底改为 manual） */
+    private String taskOrigin;
+    /** 重新生成选项 JSON（targets/forceSummary/forceAsr/forceChunks，TaskRegenSupport 编解码）。
+     *  入队时与 status=PENDING 同一条 UPDATE 原子写入；DONE 时清空，失败/中断/取消/重启保留，
+     *  以便重试/恢复仍按原重构目标执行；普通创建任务与旧任务保持 NULL（按非 regen 流程）。不暴露到 VO。 */
+    private String regenFlags;
     /** 内容归属：user=个人任务，platform=平台素材库内容（买家可读） */
     private String contentScope;
     /** 素材库展示名覆盖（null=用 title；仅素材库/已上架清单显示，不影响工作台原标题） */
@@ -130,6 +143,12 @@ public class VideoTask {
     public void setNotesBoardOrder(Integer notesBoardOrder) { this.notesBoardOrder = notesBoardOrder; }
     public Long getTemplateId() { return templateId; }
     public void setTemplateId(Long templateId) { this.templateId = templateId; }
+    public Integer getSkipSummary() { return skipSummary; }
+    public void setSkipSummary(Integer skipSummary) { this.skipSummary = skipSummary; }
+    public String getTaskOrigin() { return taskOrigin; }
+    public void setTaskOrigin(String taskOrigin) { this.taskOrigin = taskOrigin; }
+    public String getRegenFlags() { return regenFlags; }
+    public void setRegenFlags(String regenFlags) { this.regenFlags = regenFlags; }
     public String getContentScope() { return contentScope; }
     public void setContentScope(String contentScope) { this.contentScope = contentScope; }
     public String getIssueNo() { return issueNo; }

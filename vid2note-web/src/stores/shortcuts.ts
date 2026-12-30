@@ -1,7 +1,8 @@
 import { reactive, watch } from 'vue'
+import { t as tr } from '@/i18n'
 
 /**
- * 播放器快捷键（2026-11-04，设置→快捷键）：
+ * 快捷键注册表（2026-11-04，设置→快捷键；2026-12-18 增 AI 助手分组）：
  * - 动作注册表 SHORTCUT_DEFS：id/名称/分组/默认键（defaultKey=null=未设默认，用户可在设置里录制）；
  * - 自定义绑定持久化 localStorage v2n-shortcuts-v1（仅覆盖与默认不同的项，恢复默认=删除覆盖）；
  * - 按键规范化 eventBinding()：Ctrl/Alt/Shift/Meta 修饰 + 主键（字母/数字取 e.code 保布局稳定，
@@ -13,67 +14,79 @@ export interface ShortcutDef {
   id: string
   label: string
   desc?: string
-  group: '播放控制' | '学习模式' | '句子功能' | '字幕与界面'
+  group: string
   /** 默认快捷键（规范化串）；null=默认不绑 */
   defaultKey: string | null
 }
 
-export const SHORTCUT_DEFS: ShortcutDef[] = [
-  // 播放控制
-  { id: 'playPause', label: '播放 / 暂停', group: '播放控制', defaultKey: 'Space' },
-  { id: 'seekBack', label: '快退 5 秒', group: '播放控制', defaultKey: 'ArrowLeft' },
-  { id: 'seekForward', label: '快进 5 秒', group: '播放控制', defaultKey: 'ArrowRight' },
-  { id: 'fullscreen', label: '系统全屏', group: '播放控制', defaultKey: 'F' },
-  { id: 'speedCycle', label: '循环切换倍速', desc: '2x → 1.5x → 1.25x → 1x → 0.75x → 0.5x 循环', group: '播放控制', defaultKey: null },
-  { id: 'muteToggle', label: '静音 / 取消静音', group: '播放控制', defaultKey: null },
-  { id: 'pipToggle', label: '画中画小窗', group: '播放控制', defaultKey: null },
-  // 学习模式（仅在播放器学习模式开启时生效）
-  { id: 'sentPrev', label: '上一句', desc: '学习模式开启时生效（原默认键 A）', group: '学习模式', defaultKey: null },
-  { id: 'sentNext', label: '下一句', desc: '学习模式开启时生效（原默认键 D）', group: '学习模式', defaultKey: null },
-  { id: 'repeatOne', label: '单句复读开 / 关', desc: '学习模式开启时生效', group: '学习模式', defaultKey: 'Q' },
-  { id: 'repeatAb', label: 'AB 复读开 / 关', desc: '学习模式开启时生效', group: '学习模式', defaultKey: 'E' },
-  { id: 'mask', label: '遮挡板开 / 关', desc: '学习模式开启时生效', group: '学习模式', defaultKey: 'S' },
-  // 句子功能（作用于当前播放到的句子）
-  { id: 'favCurrent', label: '收藏当前句', desc: '再按一次取消收藏', group: '句子功能', defaultKey: null },
-  { id: 'noteCurrent', label: '打开当前句笔记', group: '句子功能', defaultKey: null },
-  { id: 'explainCurrent', label: 'AI 讲解当前句', group: '句子功能', defaultKey: null },
-  // 字幕与界面
-  { id: 'subToggle', label: '字幕显示开 / 关', desc: '关闭前记住主字幕语言，再次按恢复', group: '字幕与界面', defaultKey: null },
-  { id: 'dualToggle', label: '双语字幕开 / 关', group: '字幕与界面', defaultKey: null },
-  { id: 'autoscrollToggle', label: '自动滚动开 / 关', desc: '播放时文稿跟随滚动到当前句', group: '字幕与界面', defaultKey: null },
-  { id: 'wideMode', label: '宽屏模式开 / 关', group: '字幕与界面', defaultKey: null },
-]
+export function shortcutDefs(): ShortcutDef[] {
+  return [
+    // 播放控制
+    { id: 'playPause', label: tr('ui.fbd6d25b'), group: tr('ui.19c44f12'), defaultKey: 'Space' },
+    { id: 'seekBack', label: tr('ui.7e4cb333'), group: tr('ui.19c44f12'), defaultKey: 'ArrowLeft' },
+    { id: 'seekForward', label: tr('ui.e6dd23a8'), group: tr('ui.19c44f12'), defaultKey: 'ArrowRight' },
+    { id: 'fullscreen', label: tr('ui.5e0cff2f'), group: tr('ui.19c44f12'), defaultKey: 'F' },
+    { id: 'speedCycle', label: tr('ui.c0f1deaa'), desc: tr('ui.0032c86f'), group: tr('ui.19c44f12'), defaultKey: null },
+    { id: 'muteToggle', label: tr('ui.72f15cc8'), group: tr('ui.19c44f12'), defaultKey: null },
+    { id: 'pipToggle', label: tr('ui.b21abc07'), group: tr('ui.19c44f12'), defaultKey: null },
+    // 学习模式（仅在播放器学习模式开启时生效）
+    { id: 'sentPrev', label: tr('ui.2a92e2dc'), desc: tr('ui.fe8e11a1'), group: tr('ui.328f40fe'), defaultKey: null },
+    { id: 'sentNext', label: tr('ui.3ba7ba8f'), desc: tr('ui.769ae4bc'), group: tr('ui.328f40fe'), defaultKey: null },
+    { id: 'repeatOne', label: tr('ui.eae0264d'), desc: tr('ui.0c1468a0'), group: tr('ui.328f40fe'), defaultKey: 'Q' },
+    { id: 'repeatAb', label: tr('ui.adbdc922'), desc: tr('ui.0c1468a0'), group: tr('ui.328f40fe'), defaultKey: 'E' },
+    { id: 'mask', label: tr('ui.a0f6e590'), desc: tr('ui.0c1468a0'), group: tr('ui.328f40fe'), defaultKey: 'S' },
+    // 句子功能（作用于当前播放到的句子）
+    { id: 'favCurrent', label: tr('ui.99224816'), desc: tr('ui.d4f6c937'), group: tr('ui.b3dee679'), defaultKey: null },
+    { id: 'noteCurrent', label: tr('ui.afeb7071'), group: tr('ui.b3dee679'), defaultKey: null },
+    { id: 'explainCurrent', label: tr('ui.c6aab134'), group: tr('ui.b3dee679'), defaultKey: null },
+    // 字幕与界面
+    { id: 'subToggle', label: tr('ui.8fc17fe6'), desc: tr('ui.c51f47d8'), group: tr('ui.fd9bc14b'), defaultKey: null },
+    { id: 'dualToggle', label: tr('ui.c03c1ccd'), group: tr('ui.fd9bc14b'), defaultKey: null },
+    { id: 'autoscrollToggle', label: tr('ui.987a120c'), desc: tr('ui.b155855c'), group: tr('ui.fd9bc14b'), defaultKey: null },
+    { id: 'wideMode', label: tr('ui.03c6b2be'), group: tr('ui.fd9bc14b'), defaultKey: null },
+    // AI 助手（2026-12-18 用户需求：全局与面板操作快捷键；仅 AiAssistant 分发，Player 对未知动作放行）
+    { id: 'aiToggle', label: tr('ui.89637b9b'), desc: tr('ui.602c31f9'), group: tr('ui.b0b89983'), defaultKey: 'Alt+Shift+A' },
+    { id: 'aiNewChat', label: tr('ui.5d497131'), desc: tr('ui.8109bb33'), group: tr('ui.b0b89983'), defaultKey: 'Alt+Shift+N' },
+    { id: 'aiFocusInput', label: tr('ui.9d50fd79'), desc: tr('ui.b0f5d832'), group: tr('ui.b0b89983'), defaultKey: 'Alt+Shift+I' },
+    { id: 'aiStop', label: tr('ui.7bddaa18'), desc: tr('ui.509c5536'), group: tr('ui.b0b89983'), defaultKey: 'Alt+Shift+S' },
+    { id: 'aiHistory', label: tr('ui.e2b86ffa'), desc: tr('ui.3cb7a99b'), group: tr('ui.b0b89983'), defaultKey: 'Alt+Shift+H' },
+  ]
+}
 
-const DEF_MAP = new Map(SHORTCUT_DEFS.map((d) => [d.id, d]))
+const DEF_IDS: string[] = shortcutDefs().map((d) => d.id)
+const DEF_MAP = new Map(shortcutDefs().map((d) => [d.id, d]))
 
 /** 按键显示名（绑定串 → 界面文案） */
-const KEY_LABELS: Record<string, string> = {
-  Space: '空格',
-  ArrowLeft: '←',
-  ArrowRight: '→',
-  ArrowUp: '↑',
-  ArrowDown: '↓',
-  Enter: '回车',
-  Backspace: '退格',
-  Tab: 'Tab',
-  Comma: ',',
-  Period: '.',
-  Slash: '/',
-  Semicolon: ';',
-  Quote: "'",
-  BracketLeft: '[',
-  BracketRight: ']',
-  Minus: '-',
-  Equal: '=',
-  Backquote: '`',
+function keyLabels(): Record<string, string> {
+  return {
+    Space: tr('ui.0d762924'),
+    ArrowLeft: '←',
+    ArrowRight: '→',
+    ArrowUp: '↑',
+    ArrowDown: '↓',
+    Enter: tr('ui.dd8df06d'),
+    Backspace: tr('ui.ae6f45e6'),
+    Tab: 'Tab',
+    Comma: ',',
+    Period: '.',
+    Slash: '/',
+    Semicolon: ';',
+    Quote: "'",
+    BracketLeft: '[',
+    BracketRight: ']',
+    Minus: '-',
+    Equal: '=',
+    Backquote: '`',
+  }
 }
 
 /** 绑定串 → 显示文案（'Space'→空格、'Shift+ArrowLeft'→Shift+←、'KeyJ' 类已存为字母不需要转） */
 export function bindingLabel(key: string | null): string {
-  if (!key) return '未设置'
+  if (!key) return tr('ui.ad3f0a03')
+  const labels = keyLabels()
   return key
     .split('+')
-    .map((p) => KEY_LABELS[p] ?? p)
+    .map((p) => labels[p] ?? p)
     .join(' + ')
 }
 
@@ -105,9 +118,9 @@ function loadCustom(): Record<string, string | null> {
     if (!raw) return {}
     const obj = JSON.parse(raw) as Record<string, unknown>
     const out: Record<string, string | null> = {}
-    for (const d of SHORTCUT_DEFS) {
-      const v = obj[d.id]
-      if (v === null || typeof v === 'string') out[d.id] = v
+    for (const d of DEF_IDS) {
+      const v = obj[d]
+      if (v === null || typeof v === 'string') out[d] = v
     }
     return out
   } catch {
@@ -137,8 +150,8 @@ export function bindingOf(id: string): string | null {
 export function setBinding(id: string, key: string | null) {
   if (!DEF_MAP.has(id)) return
   if (key) {
-    for (const d of SHORTCUT_DEFS) {
-      if (d.id !== id && bindingOf(d.id) === key) shortcuts.custom[d.id] = null
+    for (const did of DEF_IDS) {
+      if (did !== id && bindingOf(did) === key) shortcuts.custom[did] = null
     }
   }
   shortcuts.custom[id] = key
@@ -160,8 +173,8 @@ export function resetAllBindings() {
 /** 反查：绑定串 → 动作 id（无则 null） */
 export function actionForBinding(key: string): string | null {
   if (!key) return null
-  for (const d of SHORTCUT_DEFS) {
-    if (bindingOf(d.id) === key) return d.id
+  for (const did of DEF_IDS) {
+    if (bindingOf(did) === key) return did
   }
   return null
 }

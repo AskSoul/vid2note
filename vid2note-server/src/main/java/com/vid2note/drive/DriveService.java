@@ -1,5 +1,7 @@
 package com.vid2note.drive;
 
+import com.vid2note.common.util.CacheGuard;
+
 import com.vid2note.common.crypto.SecretCrypto;
 import com.vid2note.common.exception.BizException;
 import com.vid2note.user.UserSetting;
@@ -69,7 +71,7 @@ public class DriveService {
         try {
             log.info("网盘登录态校验: userId={}, cookie={}", userId, summarizeCookie(cookie));
             String token = pan.bdstoken(cookie);
-            tokenCache.put(userId, new CachedToken(token, System.currentTimeMillis() + TOKEN_TTL_MS));
+            CacheGuard.clearIfOver(tokenCache, 2000); tokenCache.put(userId, new CachedToken(token, System.currentTimeMillis() + TOKEN_TTL_MS));
             return new DriveDtos.StatusVO(true, true, null);
         } catch (BizException e) {
             tokenCache.remove(userId);
@@ -78,7 +80,7 @@ public class DriveService {
                 String refreshed = refreshCookieNow(userId);
                 if (refreshed != null && !refreshed.equals(cookie)) {
                     String token = pan.bdstoken(refreshed);
-                    tokenCache.put(userId, new CachedToken(token, System.currentTimeMillis() + TOKEN_TTL_MS));
+                    CacheGuard.clearIfOver(tokenCache, 2000); tokenCache.put(userId, new CachedToken(token, System.currentTimeMillis() + TOKEN_TTL_MS));
                     log.info("网盘登录态经 Cookie 刷新后恢复: userId={}", userId);
                     return new DriveDtos.StatusVO(true, true, null);
                 }
@@ -102,7 +104,7 @@ public class DriveService {
             throw new BizException("Cookie 校验失败：" + e.getMessage());
         }
         saveCookieText(userId, cookie);
-        tokenCache.put(userId, new CachedToken(token, System.currentTimeMillis() + TOKEN_TTL_MS));
+        CacheGuard.clearIfOver(tokenCache, 2000); tokenCache.put(userId, new CachedToken(token, System.currentTimeMillis() + TOKEN_TTL_MS));
         lastPanRefresh.remove(userId);
         return new DriveDtos.StatusVO(true, true, null);
     }
@@ -288,6 +290,7 @@ public class DriveService {
             if (c != null && c.expiresAt > now) return c.link();
         }
         String link = withAuthRetry(userId, (cookie, token) -> pan.dlink(cookie, token, path));
+        CacheGuard.clearIfOver(dlinkCache, 2000);
         dlinkCache.put(key, new CachedDlink(link, now + DLINK_TTL_MS));
         return link;
     }
@@ -341,6 +344,7 @@ public class DriveService {
                     userId, summarizeCookie(cookie), summarizeCookie(updated));
             cookie = updated;
         }
+        CacheGuard.clearIfOver(lastPanRefresh, 2000);
         lastPanRefresh.put(userId, System.currentTimeMillis());
         return cookie;
     }
@@ -352,7 +356,7 @@ public class DriveService {
             if (c != null && c.expiresAt > now) return c.token();
         }
         String token = pan.bdstoken(cookie);
-        tokenCache.put(userId, new CachedToken(token, now + TOKEN_TTL_MS));
+        CacheGuard.clearIfOver(tokenCache, 2000); tokenCache.put(userId, new CachedToken(token, now + TOKEN_TTL_MS));
         return token;
     }
 

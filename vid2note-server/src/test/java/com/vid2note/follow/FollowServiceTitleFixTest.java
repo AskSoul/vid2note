@@ -101,10 +101,12 @@ class FollowServiceTitleFixTest {
         taskService = Mockito.mock(TaskService.class);
         bilibiliClient = Mockito.mock(BilibiliClient.class);
         ytDlpClient = Mockito.mock(YtDlpClient.class);
+        FollowPlatformSupport platformSupport = new FollowPlatformSupport(settingMapper, crypto);
+        platformSupport.setYtdlpProxyForTest("http://proxy:1");
         // spy：默认让 oEmbed 返回 null（单测不联网，走 yt-dlp 分支；yt-dlp 本身已被桩）。
         // 走 oEmbed 的用例单独 doReturn 覆盖。
-        service = Mockito.spy(new FollowService(subMapper, videoMapper, listProbe, settingMapper, crypto,
-                taskService, bilibiliClient, ytDlpClient));
+        service = Mockito.spy(new FollowService(subMapper, videoMapper, listProbe, platformSupport,
+                taskService, bilibiliClient, ytDlpClient, Mockito.mock(FollowTaskService.class), new FollowTestTx()));
         Mockito.doReturn(null).when(service).oembedYoutube(Mockito.anyString());
         ReflectionTestUtils.setField(service, "ytdlpProxy", "http://proxy:1");
         titleFix = new HoldingExecutor();
@@ -377,8 +379,8 @@ class FollowServiceTitleFixTest {
         SubscriptionVideo done = row(1601L, YT_SUB, "D", SubscriptionVideo.STATE_SKIPPED);
         done.setTitleVerified(1);
         when(videoMapper.listPendingTitleFix(eq(UID), anyInt(), anyInt())).thenReturn(List.of(pending));
-        when(videoMapper.listForInbox(eq(UID), anyInt(), anyInt(), eq(false))).thenReturn(List.of(pending, done));
-        when(videoMapper.countSkippedOlderThan(eq(UID), anyInt())).thenReturn(0L);
+        when(videoMapper.listForInbox(eq(UID), anyInt(), anyInt(), eq(false), eq(false))).thenReturn(List.of(pending, done));
+        when(videoMapper.countSkippedOlderThan(eq(UID), anyInt(), eq(false))).thenReturn(0L);
 
         FollowDtos.InboxVO inbox = service.listInbox(UID, 300);
 

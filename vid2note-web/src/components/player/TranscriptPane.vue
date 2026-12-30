@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, provide, ref, toRef, watch } from 'vue'
+import { computed, nextTick, onMounted, provide, ref, toRef, watch } from 'vue'; import { t as tr } from '@/i18n'
 import { RefreshRight } from '@element-plus/icons-vue'
 import type { Cue, VocabWord } from '@/api/types'
 import type { SubLang, VideoLang } from '@/utils/lang'
@@ -396,13 +396,13 @@ const artEditIdx = ref(-1)
 const artEditText = ref('')
 const artSecText = ref('')
 /** 弹窗行标签（主/副行按语言判定：原文 / 中文译文 / 英文译文）与副行显隐 */
-const artMainLabel = ref('原文')
-const artSecLabel = ref('原文')
+const artMainLabel = ref(tr('player.ff8195a9'))
+const artSecLabel = ref(tr('player.ff8195a9'))
 const artSecShown = ref(false)
 function lineLabel(which: 'main' | 'sec'): string {
   const tg = lineTarget(which)
-  if (tg.kind === 'orig') return '原文'
-  return tg.lang === 'zh' ? '中文译文' : '英文译文'
+  if (tg.kind === 'orig') return tr('player.ff8195a9')
+  return tg.lang === 'zh' ? tr('player.9b3c28de') : tr('player.bcd782ba')
 }
 function startArtEdit(sentIdx: number, text: string) {
   artEditIdx.value = sentIdx
@@ -456,7 +456,7 @@ function saveArtEdit() {
          「幻影滚动」（空白+全高滚动条）即数千行屏外不绘制行撑出；长视频听写视图白挂 8605 行的性能坑同根 -->
     <div v-else-if="learnList && view === 'favs'" class="transcript learn-transcript">
       <div class="learn-list" :class="{ 'edit-mode': editMode, 'pick-mode': pickMode }">
-        <div v-if="!favSents.length" class="learn-empty">还没有收藏句子——点击句子左侧竖三点 → ⭐ 收藏</div>
+        <div v-if="!favSents.length" class="learn-empty">{{ $t('player.ae5b0b00') }}</div>
         <SentRow
           v-for="sent in favSents"
           :key="sent.startIdx"
@@ -494,8 +494,8 @@ function saveArtEdit() {
           <VocabView :words="vocabWords" :sentences="sentences" :task-id="taskId" @sent="onVocabSent" />
         </template>
         <div v-else class="learn-empty">
-          <p>词汇表尚未生成（仅英文视频，转写完成后自动生成）</p>
-          <el-button size="small" :icon="RefreshRight" @click="emit('genVocab')">立即生成词汇表</el-button>
+          <p>{{ $t('player.b8a7beac') }}</p>
+          <el-button size="small" :icon="RefreshRight" @click="emit('genVocab')">{{ $t('player.7bbb37ff') }}</el-button>
         </div>
       </div>
     </div>
@@ -513,7 +513,7 @@ function saveArtEdit() {
             v-if="spkActive && sent.spk !== undefined && fi === 0"
             class="spk-badge"
             :style="spkStyle(sent.spk)"
-            :title="'该句发言人：' + speakerLabel(sent.spk)"
+            :title="$t('player.2279fd45') + speakerLabel(sent.spk)"
           >{{ speakerLabel(sent.spk) }}</span><template v-if="learnMode && pi < artTokenLimit"><span
               v-for="(tk, ti) in tokensOf(rowMain(sent), rowLang(sent))"
               :key="ti"
@@ -525,7 +525,7 @@ function saveArtEdit() {
           >{{ rowSec(sent) }}</span></span><button
             v-if="editMode"
             class="art-edit-btn"
-            title="编辑这句（双语时主/副行各自编辑）"
+            :title="$t('player.30042d62')"
             @click.stop="startArtEdit(sent.startIdx, rowMain(sent))"
           >✎</button>{{ editMode ? '' : ' ' }}
         </template>
@@ -592,7 +592,7 @@ function saveArtEdit() {
           v-if="spkActive && sent.spk !== undefined"
           class="spk-badge"
           :style="spkStyle(sent.spk)"
-          :title="'该句发言人：' + speakerLabel(sent.spk)"
+          :title="$t('player.2279fd45') + speakerLabel(sent.spk)"
         >{{ speakerLabel(sent.spk) }}</span>
         <template v-if="editMode && editingIdx === sent.startIdx">
           <textarea
@@ -600,7 +600,7 @@ function saveArtEdit() {
             v-focus
             class="cue-edit"
             rows="1"
-            :title="editingLine === 'main' ? '编辑主行字幕：原文行 Enter 换行=拆成多条；译文行整行保存' : '编辑副行译文：整行保存（清空=撤销人工译文回退机翻/原文）'"
+            :title="editingLine === 'main' ? $t('player.7d571b03') : $t('player.80561d5c')"
             @click.stop
             @input="autoGrow"
             @keydown.enter.ctrl.prevent="saveRowEdit"
@@ -612,13 +612,13 @@ function saveArtEdit() {
           <span class="cue-text">{{ rowMain(sent) }}<button
             v-if="editMode"
             class="row-edit-btn"
-            title="编辑主行字幕"
+            :title="$t('player.cd23a287')"
             @click.stop="startRowEdit(sent.startIdx, 'main', rowMain(sent))"
           >✎</button></span>
           <span v-if="rowSec(sent)" class="cue-sec">{{ rowSec(sent) }}<button
             v-if="editMode"
             class="row-edit-btn"
-            title="编辑副行译文"
+            :title="$t('player.51298ba8')"
             @click.stop="startRowEdit(sent.startIdx, 'sec', rowSec(sent))"
           >✎</button></span>
         </div>
@@ -626,17 +626,17 @@ function saveArtEdit() {
     </div>
 
     <!-- 文章模式单句编辑弹窗（双语时主/副行各自编辑：原文行改 cue、译文行写 i18n 缓存） -->
-    <el-dialog v-model="artEditOpen" title="编辑字幕句子" width="520px" :append-to-body="true" :persistent="false">
-      <div class="art-edit-label">主行（{{ artMainLabel }}）</div>
-      <el-input v-model="artEditText" type="textarea" :rows="3" maxlength="2000" placeholder="原文行：Enter 换行=拆成多条字幕；全部清空保存=删除这句" />
+    <el-dialog v-model="artEditOpen" :title="$t('player.a1d8e9c4')" width="520px" :append-to-body="true" :persistent="false">
+      <div class="art-edit-label">{{ $t('player.2db2af90') }}{{ artMainLabel }}{{ $t('common.punct.rparen') }}</div>
+      <el-input v-model="artEditText" type="textarea" :rows="3" maxlength="2000" :placeholder="$t('player.a1bd012f')" />
       <template v-if="artSecShown">
-        <div class="art-edit-label">副行（{{ artSecLabel }}）</div>
-        <el-input v-model="artSecText" type="textarea" :rows="2" maxlength="2000" placeholder="副行译文整行保存；清空=撤销人工译文" />
+        <div class="art-edit-label">{{ $t('player.ed42a943') }}{{ artSecLabel }}{{ $t('common.punct.rparen') }}</div>
+        <el-input v-model="artSecText" type="textarea" :rows="2" maxlength="2000" :placeholder="$t('player.83374a1c')" />
       </template>
-      <div class="art-edit-hint">原文行：换行=拆分、清空保存=删除；译文行：整行保存、清空=回退机翻/原文</div>
+      <div class="art-edit-hint">{{ $t('player.ccec5178') }}</div>
       <template #footer>
-        <el-button @click="artEditOpen = false">取消</el-button>
-        <el-button type="primary" @click="saveArtEdit">保存</el-button>
+        <el-button @click="artEditOpen = false">{{ $t('player.e2700635') }}</el-button>
+        <el-button type="primary" @click="saveArtEdit">{{ $t('player.4c092f5a') }}</el-button>
       </template>
     </el-dialog>
   </div>
@@ -644,12 +644,14 @@ function saveArtEdit() {
 
 <style scoped>
 .transcript-wrap {
-  height: 100%;
+  flex: 1;
+  height: auto;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--v2n-panel);
-  border: 1px solid var(--v2n-border);
-  border-radius: 10px;
+  background: transparent;
+  border: none;
+  border-radius: 0;
   overflow: hidden;
 }
 .transcript {
@@ -810,7 +812,6 @@ function saveArtEdit() {
 .art-edit-btn:hover {
   color: var(--v2n-accent);
 }
-
 /* ---------- 学习模式句列表 ---------- */
 .learn-transcript {
   padding: 6px 4px;
@@ -847,7 +848,6 @@ function saveArtEdit() {
   padding: 6px 10px 10px;
   background: var(--v2n-panel);
 }
-
 /* ---------- 文章模式 ---------- */
 .article {
   flex: 1;

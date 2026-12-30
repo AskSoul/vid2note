@@ -1,0 +1,689 @@
+.follow-page {
+  min-height: 100vh; /* fallback */
+  min-height: 100dvh; /* 与下方 height 同口径（2026-12-08） */
+  background: var(--v2n-bg, #f5f6f8);
+  display: flex;
+  flex-direction: column;
+}
+/* 2026-12-05-12 用户反馈「滚动条挤到导航栏」：
+   根因=顶栏 sticky 且页面整体滚动，浏览器滚动条从视口最顶端开始，压在顶栏右侧。
+   修法=把滚动交给内部容器（.follow-page 固定高度 + .follow-scroll 自身 overflow-y），
+   这样滚动条只在内容区出现，不覆盖顶栏；并给顶栏留出滚动条宽度的安全边距。 */
+.follow-page {
+  /* ★2026-12-08 用户反馈「手机端订阅页要拖两下才到底」：
+     根因=height:100vh 在手机浏览器上取的是「大视口」高度（含可收起的地址栏/工具栏），
+     而实际可见区是「小视口」——容器比屏幕高出一截，滚动到底时那截藏在地址栏后面，
+     看起来已经到底、其实还没到；再滑一次让地址栏收起、视口变大，才真正触底。
+     这不是「滚动一次」能解决的状态，而是容器高度与可见高度不一致。
+     修法=优先用 dvh（动态视口，随地址栏收展实时更新），100vh 只作旧浏览器兜底。
+     配套 max-height 双保险：部分 Android WebView 对 dvh 支持不完整，钳到 100% 兜住父级高度。 */
+  height: 100vh; /* fallback：无 dvh 的旧浏览器 */
+  height: 100dvh; /* 动态视口：地址栏收展时以实际可见高为准 */
+  overflow: hidden;
+  /* 检查进度气泡的定位参照（气泡悬浮在内容区之上，不参与布局） */
+  position: relative;
+}
+.follow-topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 20px;
+  background: var(--v2n-panel, #fff);
+  border-bottom: 1px solid var(--v2n-border, #e6e8ee);
+  /* 顶栏不再 sticky：它现在是固定高度的常驻行，滚动只发生在下方 .follow-scroll 内 */
+  flex: none;
+}
+/* 内容滚动区：撑满剩余高度、自身滚动（滚动条只在这里出现，不覆盖顶栏） */
+.follow-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  /* 滚动条与内容留一点呼吸（避免贴住卡片右缘） */
+  scrollbar-gutter: stable;
+}
+.follow-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--v2n-text);
+}
+.follow-actions {
+  margin-left: auto;
+  display: flex;
+  gap: 8px;
+}
+/* 粘贴框 */
+.follow-paste-wrap {
+  padding: 14px 20px 0;
+  max-width: 1180px;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+.follow-paste {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.follow-paste .paste-input {
+  flex: 1;
+  min-width: 0;
+}
+.paste-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--v2n-text-dim, #889);
+  line-height: 1.6;
+}
+/* 板块导航（分段控件，参考 B 站风格） */
+.seg-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 14px auto 0;
+  padding: 4px;
+  max-width: 1180px;
+  width: calc(100% - 40px);
+  box-sizing: border-box;
+  background: rgba(0, 0, 0, 0.045);
+  border-radius: 10px;
+}
+.seg-tab {
+  flex: 1;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  padding: 9px 12px;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--v2n-text-dim, #667);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 0.15s, color 0.15s;
+}
+.seg-tab.on {
+  background: var(--v2n-panel, #fff);
+  color: var(--v2n-text);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+}
+.seg-badge {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #f56c6c;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.seg-count {
+  font-size: 12px;
+  color: var(--v2n-text-dim, #889);
+  font-weight: 500;
+}
+/* 检查进度气泡（原为页面内的蓝色横幅 .follow-checking：会撑高页面、把内容整体下推，
+   用户反馈「刷新后检查时不用显示这个提示 / 改成悬浮气泡」→ 改为浮层，不参与布局） */
+/* 气泡栈容器（2026-12-06）：固定在左下角。
+   这里用 column-reverse 是「从底部向上生长」——容器锚在 bottom，内容天然贴着底边；
+   配合 .bubble-group 的 column（正向），最终视觉顺序是：
+     · 操作气泡：先 push 的在上、后 push 的在下（新气泡把旧的往上顶）← 用户要求
+     · 检查气泡：在容器 DOM 末尾 + column-reverse → 永远排在最下面 */
+.bubble-stack {
+  position: fixed;
+  left: 24px;
+  bottom: 24px;
+  z-index: 2100;
+  display: flex;
+  flex-direction: column-reverse;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+  max-width: min(420px, calc(100vw - 48px));
+}
+/* 操作气泡组：**正向 column**。
+   上一版这里误写成 column-reverse，与外层再反向一次 → 顺序又正过来（实测先点的跑到了下面）。
+   正向 + 父级 reverse 才是「先出现在上、后出现在下」。 */
+.bubble-group {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+/* transition-group 渲染出的内层容器（气泡列表本体） */
+.bubble-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: flex-start;
+}
+.check-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  padding: 9px 14px;
+  border-radius: 999px;
+  background: rgba(32, 36, 44, 0.9);
+  color: #fff;
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+.check-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* 气泡宽度有上限（420px），回填文案带创作者名可能较长：
+     允许换行最多 2 行，避免整条被截成省略号看不出结果 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-break: break-word;
+}
+/* 完成/失败态：换配色区分（进行中=深灰蓝，成功=绿，失败=红） */
+.check-bubble.done {
+  background: rgba(24, 122, 74, 0.94);
+}
+.check-bubble.error {
+  background: rgba(170, 46, 46, 0.94);
+}
+.bubble-ico {
+  font-size: 14px;
+  flex: none;
+}
+.check-spin {
+  width: 13px;
+  height: 13px;
+  flex: none;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: check-spin 0.8s linear infinite;
+}
+@keyframes check-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.check-bubble-enter-active,
+.check-bubble-leave-active {
+  transition: opacity 0.2s, transform 0.2s;
+}
+.check-bubble-enter-from,
+.check-bubble-leave-to {
+  opacity: 0;
+  transform: translateY(6px);
+}
+/* 手机端：贴左下、留给右下角 AI 悬浮按钮空间（避免重叠） */
+@media (max-width: 768px) {
+  .bubble-stack {
+    left: 12px;
+    bottom: 16px;
+    max-width: calc(100vw - 96px);
+  }
+}
+.follow-body {
+  flex: 1;
+  padding: 16px 20px 40px;
+  max-width: 1180px;
+  width: 100%;
+  margin: 0 auto;
+  box-sizing: border-box;
+}
+.follow-section {
+  margin-bottom: 22px;
+}
+.follow-sec-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.follow-sec-head.clickable {
+  cursor: pointer;
+}
+.follow-sec-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--v2n-text);
+}
+.follow-sec-hint {
+  font-size: 12px;
+  color: var(--v2n-text-dim, #889);
+}
+.follow-empty {
+  padding: 22px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--v2n-text-dim, #889);
+  background: var(--v2n-panel, #fff);
+  border: 1px dashed var(--v2n-border, #dfe3ea);
+  border-radius: 10px;
+}
+.follow-empty.sm {
+  padding: 12px;
+  font-size: 12px;
+}
+/* 动态：视频行 */
+.follow-videos {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.follow-video {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--v2n-panel, #fff);
+  border: 1px solid var(--v2n-border, #e6e8ee);
+  border-radius: 10px;
+}
+.follow-video.done {
+  opacity: 0.72;
+}
+.fv-cover {
+  width: 96px;
+  height: 54px;
+  flex: none;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #7b8394;
+}
+.fv-cover.sm {
+  width: 72px;
+  height: 41px;
+}
+.fv-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.fv-main {
+  flex: 1;
+  min-width: 0;
+}
+.fv-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.fv-title-row .fv-title {
+  flex: 1;
+  min-width: 0;
+}
+/* 未读新视频红点（2026-12-27）：仅 state=new 且 viewedAt 为空时渲染；已查看原地保留但不显示 */
+.fv-new-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: #f56c6c;
+}
+.fv-title {
+  font-size: 13px;
+  color: var(--v2n-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 标题即原视频外链（2026-12-06 用户需求）：
+   display:block 让单行省略号在 <a> 上也生效（<a> 默认 inline，text-overflow 无效）；
+   颜色继承正文色、仅 hover 变主色 + 下划线，避免整行标题变成刺眼的蓝色链接；
+   未访问/已访问同色（visited 会覆盖 color，需显式声明）。 */
+.fv-title-link {
+  display: block;
+  text-decoration: none;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+.fv-title-link:link,
+.fv-title-link:visited {
+  color: var(--v2n-text);
+}
+.fv-title-link:hover {
+  color: var(--v2n-accent, #3b82f6);
+  text-decoration: underline;
+}
+.fv-meta {
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--v2n-text-dim, #889);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.fv-ok {
+  color: #67c23a;
+}
+/* 「已忽略」列表底部的收起提示（2026-12-06）：窗口外记录仍在库里用于去重，只是不展示 */
+.follow-more-hint {
+  padding: 6px 2px 2px;
+  font-size: 12px;
+  color: var(--v2n-text-dim, #889);
+  text-align: center;
+}
+.fv-actions {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+/* 频道：卡片网格（参考 B 站订阅页：头像 + 名称 + 操作） */
+.chan-hint {
+  font-size: 12px;
+  color: var(--v2n-text-dim, #889);
+  margin-bottom: 12px;
+}
+.chan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+  gap: 12px;
+}
+.chan-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 16px 10px 10px;
+  background: var(--v2n-panel, #fff);
+  border: 1px solid var(--v2n-border, #e6e8ee);
+  border-radius: 12px;
+  cursor: grab;
+  transition: box-shadow 0.15s, border-color 0.15s, opacity 0.15s;
+}
+.chan-card:hover {
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.07);
+}
+.chan-card.dragging {
+  opacity: 0.5;
+}
+.chan-card.drop-target {
+  border-color: var(--v2n-accent, #3b82f6);
+  box-shadow: 0 0 0 2px rgba(59, 130, 246, 0.25);
+}
+.chan-pin {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #c8ccd6;
+  cursor: pointer;
+  border-radius: 6px;
+}
+.chan-pin:hover {
+  background: rgba(0, 0, 0, 0.06);
+  color: #f7ba2a;
+}
+.chan-pin.on {
+  color: #f7ba2a;
+}
+.chan-avatar {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  /* 2026-12-05-15 用户反馈：新视频数角标被圆形头像框裁掉一半（两位数看不全）。
+     根因=这里原本 overflow:hidden 把自己溢出的子元素（.chan-badge）一并裁掉；
+     改为不裁切、由 img 自带圆角，角标就能完整地压在头像框边缘上。 */
+  background: var(--v2n-accent, #3b82f6);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.12s;
+}
+.chan-avatar:hover {
+  transform: scale(1.05);
+}
+.chan-avatar img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: block;
+}
+.chan-badge {
+  position: absolute;
+  /* 压在头像圆框的右下边缘（-3px 超出圆框，圆框已不裁切，数字完整可见） */
+  right: -3px;
+  bottom: -3px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 9px;
+  background: #f56c6c;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--v2n-panel, #fff);
+  box-sizing: content-box;
+  pointer-events: none;
+}
+.chan-name {
+  margin-top: 8px;
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v2n-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: center;
+}
+/* 创作者名称条（2026-12-06）：可点击跳该平台频道主页。
+   用虚线下划线做「可点」提示，hover 变主色；display:block 让它独占一行、点击区域等于文字宽度。 */
+.chan-name-link {
+  display: block;
+  text-decoration: none;
+  color: inherit;
+  cursor: pointer;
+  border-bottom: 1px dashed transparent;
+}
+.chan-name-link:hover {
+  color: var(--v2n-accent, #3b82f6);
+  border-bottom-color: currentColor;
+}
+.chan-meta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--v2n-text-dim, #889);
+}
+.chan-actions {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 0;
+}
+/* 错误行（2026-12-06）：原来整行单行省略，文案被截成「ER...」且无法操作；
+   改为 flex：文本可省略 + 右侧「重试」按钮固定不被挤走。 */
+.chan-err {
+  margin-top: 4px;
+  font-size: 11px;
+  color: #f56c6c;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.chan-err-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.chan-err-retry {
+  flex: 0 0 auto;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: #f56c6c;
+  border-radius: 999px;
+  padding: 0 8px;
+  font-size: 11px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+.chan-err-retry:hover:not(:disabled) {
+  background: #f56c6c;
+  color: #fff;
+}
+.chan-err-retry:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+/* 编辑订阅弹窗 */
+.edit-fixed {
+  font-size: 13px;
+  color: var(--v2n-text-dim, #667);
+}
+.edit-preview {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.03);
+  border-radius: 10px;
+}
+.chan-avatar.sm {
+  width: 48px;
+  height: 48px;
+  font-size: 18px;
+  cursor: default;
+}
+.chan-avatar.sm:hover {
+  transform: none;
+}
+.edit-preview-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--v2n-text);
+}
+.edit-preview-hint {
+  font-size: 11px;
+  color: var(--v2n-text-dim, #889);
+}
+/* 弹窗 */
+.add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.add-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.add-label {
+  width: 56px;
+  flex: none;
+  font-size: 13px;
+  color: var(--v2n-text-dim, #667);
+}
+.add-tip {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--v2n-text-dim, #889);
+}
+
+/* 手机端 */
+@media (max-width: 768px) {
+  /* 2026-12-06 用户反馈「检查更新没有与工作台、订阅文字在同一行」：
+     原写法 flex-wrap:wrap + .follow-actions{width:100%} 等于强制按钮独占第二行
+     （顶栏实测 89px 高、按钮 top 48 而「工作台」top 8）。
+     竖屏 360/390/412 下「工作台 + 订阅 + 检查更新」横向完全放得下（实测总宽约 300px），
+     故恢复单行：不换行、按钮靠右、空间不足时让「订阅」标题先收缩省略而不是折行。 */
+  .follow-topbar {
+    padding: 8px 12px;
+    gap: 8px;
+    flex-wrap: nowrap;
+    min-width: 0;
+  }
+  /* 标题可收缩（极窄屏才触发省略），保证按钮永远留在同一行 */
+  .follow-title {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .follow-actions {
+    margin-left: auto;
+    width: auto;
+    flex: none;
+    justify-content: flex-end;
+  }
+  /* 按钮内边距收紧一档，为 320px 级窄屏留余量 */
+  .follow-actions .el-button {
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .follow-paste-wrap {
+    padding: 10px 12px 0;
+  }
+  /* 2026-12-06 用户反馈：竖屏下「识别并订阅」被挤到第二行。
+     原写法 flex-wrap:wrap + 输入框 flex:1 1 100% = 强制按钮换行；
+     改为单行：输入框弹性占满剩余宽度、按钮不收缩，并收紧间距/内边距给窄屏留余量。 */
+  .follow-paste {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .follow-paste .paste-input {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .follow-paste .el-button {
+    flex: 0 0 auto;
+    padding-left: 10px;
+    padding-right: 10px;
+  }
+  .seg-tabs {
+    width: calc(100% - 24px);
+  }
+  .follow-body {
+    padding: 12px 10px 32px;
+  }
+  .follow-video {
+    flex-wrap: wrap;
+    padding: 9px 10px;
+  }
+  .fv-cover {
+    width: 76px;
+    height: 43px;
+  }
+  .fv-actions {
+    width: 100%;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+  }
+  .chan-grid {
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 10px;
+  }
+  .chan-avatar {
+    width: 54px;
+    height: 54px;
+    font-size: 20px;
+  }
+}

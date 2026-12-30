@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ChatDotRound, Promotion, Search } from '@element-plus/icons-vue'
@@ -47,6 +48,7 @@ const model = defineModel<boolean>({ default: false })
 
 interface Turn extends ExplainTurn {
   a: string
+  failed?: boolean
 }
 
 const phase = ref<'select' | 'chat'>('select')
@@ -137,7 +139,7 @@ async function ask(preset: string) {
   if (loading.value) return
   loading.value = true
   input.value = ''
-  const turn: Turn = { q: q || (selected.value.size > 1 ? '请讲解这些句子' : '请讲解当前句子'), a: '' }
+  const turn: Turn = { q: q || (selected.value.size > 1 ? tr('player.528be3e5') : tr('player.da994911')), a: '' }
   turns.value.push(turn)
   scrollBottom()
   try {
@@ -149,7 +151,9 @@ async function ask(preset: string) {
     })
     turn.a = answer
   } catch (e) {
-    turn.a = `**讲解失败**：${humanizeExplainError(e)}`
+    turn.a = tr('player.b5bff6a7', [humanizeExplainError(e)])
+    turn.failed = true
+    turn.failed = true
   } finally {
     // 该轮已不属于当前会话（关窗被清空）时不抢 loading：新会话的请求可能正在途中
     if (turns.value.includes(turn)) loading.value = false
@@ -170,9 +174,9 @@ function humanizeExplainError(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e)
   if (/429|quota|AccountQuota/i.test(raw)) {
     const m = raw.match(/reset at ([^"]+?)\s*(?:We recommend|Request id|\.)/i)
-    const when = m ? `将在 ${m[1].trim()} 自动重置` : '稍后自动重置'
-    return `大模型额度已用满（火山方舟 5 小时用量限制，${when}）。` +
-      '可在 设置 → 大模型 切换到其他模型/供应商，或等待额度重置后重试。'
+    const when = m ? tr('player.0b3bcecc', [m[1].trim()]) : tr('player.cb3fdd4b')
+    return tr('player.acf8a16b', [when]) +
+      tr('player.fe09f73d')
   }
   const clean = raw.replace(/\s+/g, ' ').trim()
   return clean.length > 200 ? clean.slice(0, 200) + '…' : clean
@@ -184,7 +188,7 @@ function md(s: string): string {
 
 /** 是否可保存：有正文且不是失败提示 */
 function saveable(t: Turn): boolean {
-  return !!t.a && !t.a.startsWith('**讲解失败**')
+  return !!t.a && !t.failed
 }
 
 /**
@@ -195,7 +199,7 @@ async function saveTurn(i: number) {
   const t = turns.value[i]
   if (!t || !saveable(t) || savingIdx.value >= 0 || !selected.value.size) return
   // trim：模型回答常以换行结尾，服务端落库会 trim，比较/写入都用同一份归一内容
-  const content = `【AI 讲解】\n**问：**${t.q}\n\n${t.a}`.trim()
+  const content = tr('player.271bb783', [t.q, t.a]).trim()
   savingIdx.value = i
   try {
     let saved = 0
@@ -211,10 +215,10 @@ async function saveTurn(i: number) {
       emit('saved', s.startIdx, merged)
       saved++
     }
-    if (saved) ElMessage.success(`已保存为 ${saved} 句的笔记${skipped ? `（${skipped} 句已有这段内容，未重复写入）` : ''}`)
-    else ElMessage.info('这条讲解已在所选句子的笔记里了')
+    if (saved) ElMessage.success(tr('player.0b612666', [saved, skipped ? tr('player.0aba79f7', [skipped]) : '']))
+    else ElMessage.info(tr('player.0f64928b'))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '保存失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('player.04a52eca'))
   } finally {
     savingIdx.value = -1
   }
@@ -227,7 +231,7 @@ async function saveTurn(i: number) {
       :persistent="false"
       ref="dlgEl"
       v-model="model"
-      :title="phase === 'select' ? 'AI 讲解 · 选择字幕句子' : 'AI 讲解'"
+      :title="phase === 'select' ? $t('player.1256b574') : $t('player.5a64b1e3')"
       :width="fullPage ? '100%' : '640px'"
       :fullscreen="fullPage"
       :top="fullPage ? '0' : '6vh'"
@@ -236,7 +240,7 @@ async function saveTurn(i: number) {
     <!-- 右上角关闭 ✕ 左边：全屏 / 还原（窗口最大化式），标题保持与默认标题同款排版 -->
     <template #header>
       <span class="el-dialog__title" role="heading" aria-level="2">
-        {{ phase === 'select' ? 'AI 讲解 · 选择字幕句子' : 'AI 讲解' }}
+        {{ phase === 'select' ? $t('player.1256b574') : $t('player.5a64b1e3') }}
       </span>
       <DialogMaxBtn :full="fullPage" @toggle="fullPage = !fullPage" />
     </template>
@@ -245,10 +249,10 @@ async function saveTurn(i: number) {
     <!-- 选择阶段：勾选一/多句字幕 -->
     <template v-if="phase === 'select'">
       <div class="ex-sel-head">
-        <el-input v-model="query" :prefix-icon="Search" clearable placeholder="搜索单词/文本过滤" />
-        <el-button size="small" @click="selectAllFiltered">全选</el-button>
-        <el-button size="small" :disabled="!selected.size" @click="clearSel">清空</el-button>
-        <span class="ex-sel-cnt" :class="{ on: selected.size }">已选 {{ selected.size }} 句</span>
+        <el-input v-model="query" :prefix-icon="Search" clearable :placeholder="$t('player.28d5038d')" />
+        <el-button size="small" @click="selectAllFiltered">{{ $t('player.3969acc3') }}</el-button>
+        <el-button size="small" :disabled="!selected.size" @click="clearSel">{{ $t('player.0b93ad2e') }}</el-button>
+        <span class="ex-sel-cnt" :class="{ on: selected.size }">{{ $t('player.680bfb22') }} {{ selected.size }} {{ $t('player.cb8b3f28') }}</span>
       </div>
       <div class="ex-sel-list">
         <label
@@ -262,7 +266,7 @@ async function saveTurn(i: number) {
           <span class="ex-sel-time">{{ shortTime(s.s) }}</span>
           <span class="ex-sel-text">{{ s.text }}</span>
         </label>
-        <div v-if="!filteredSents.length" class="ex-empty">没有匹配的句子</div>
+        <div v-if="!filteredSents.length" class="ex-empty">{{ $t('player.d65bd226') }}</div>
       </div>
     </template>
 
@@ -271,14 +275,14 @@ async function saveTurn(i: number) {
       <div class="ex-ctx">
         <button
           class="ex-ctx-main"
-          :title="ctxOpen ? '收起所选句子' : '展开所选句子'"
+          :title="ctxOpen ? $t('player.d764b50d') : $t('player.52381f3b')"
           @click="ctxOpen = !ctxOpen"
         >
-          <span class="ex-ctx-label">已选 {{ selected.size }} 句</span>
+          <span class="ex-ctx-label">{{ $t('player.680bfb22') }} {{ selected.size }} {{ $t('player.cb8b3f28') }}</span>
           <span class="ex-ctx-preview">{{ selSents.map((s) => s.text).join(' ｜ ') }}</span>
           <span class="ex-ctx-caret" :class="{ open: ctxOpen }">▾</span>
         </button>
-        <button class="ex-resel" @click="phase = 'select'">重新选择</button>
+        <button class="ex-resel" @click="phase = 'select'">{{ $t('player.0c6a56e4') }}</button>
       </div>
       <div v-if="ctxOpen" class="ex-ctx-list">
         <div v-for="s in selSents" :key="s.startIdx" class="ex-quote-line">
@@ -289,28 +293,28 @@ async function saveTurn(i: number) {
         <div v-for="(t, i) in turns" :key="i" class="ex-turn">
           <div class="ex-row me">
             <div class="ex-bubble">{{ t.q }}</div>
-            <span class="ex-ava me">我</span>
+            <span class="ex-ava me">{{ $t('player.a60ba692') }}</span>
           </div>
           <div class="ex-row ai">
             <span class="ex-ava ai"><AiTextIcon size="22px" /></span>
             <div class="ex-ai-col">
               <div v-if="t.a" class="ex-bubble md-body" v-html="md(t.a)" />
-              <div v-else class="ex-bubble ex-loading">思考中…</div>
+              <div v-else class="ex-bubble ex-loading">{{ $t('player.b4ae0227') }}</div>
               <div v-if="saveable(t)" class="ex-acts">
                 <button
                   class="ex-save-note"
                   :disabled="savingIdx >= 0"
-                  :title="`把这条讲解写入所选 ${selected.size} 句的笔记（已有笔记追加，内容已在则跳过）`"
+                  :title="$t('player.0f18e3d6', [selected.size])"
                   @click="saveTurn(i)"
                 >
                   <el-icon :size="13"><ChatDotRound /></el-icon>
-                  {{ savingIdx === i ? '保存中…' : '保存为笔记' }}
+                  {{ savingIdx === i ? $t('player.18d241c0') : $t('player.e3a03502') }}
                 </button>
               </div>
             </div>
           </div>
         </div>
-        <div v-if="!turns.length" class="ex-empty">输入问题，让 AI 讲解选中的句子</div>
+        <div v-if="!turns.length" class="ex-empty">{{ $t('player.19d76533') }}</div>
       </div>
       <div class="ex-composer">
         <el-input
@@ -318,10 +322,10 @@ async function saveTurn(i: number) {
           type="textarea"
           :rows="2"
           resize="none"
-          placeholder="继续追问…（Enter 发送）"
+          :placeholder="$t('player.6c2e3125')"
           @keydown.enter.exact.prevent="ask('')"
         />
-        <el-button class="ex-send" type="primary" :icon="Promotion" :loading="loading" @click="ask('')">发送</el-button>
+        <el-button class="ex-send" type="primary" :icon="Promotion" :loading="loading" @click="ask('')">{{ $t('player.6e3a4c75') }}</el-button>
       </div>
     </template>
 
@@ -329,8 +333,8 @@ async function saveTurn(i: number) {
          v-if 挂在 slot 本身上：讲解阶段整个 footer 插槽不提供，Element Plus 也不会渲染空 footer 条 -->
     <template v-if="phase === 'select'" #footer>
       <div class="ex-footer">
-        <span class="ex-hint">讲解与回答可保存为所选句子的笔记</span>
-        <el-button type="primary" :disabled="!selected.size" @click="start">开始讲解</el-button>
+        <span class="ex-hint">{{ $t('player.10f006db') }}</span>
+        <el-button type="primary" :disabled="!selected.size" @click="start">{{ $t('player.1b808ba2') }}</el-button>
       </div>
     </template>
   </el-dialog>

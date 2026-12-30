@@ -1,9 +1,9 @@
 import { Markmap } from 'markmap-view'
-import { useThemeStore } from '@/stores/theme'
 import type { MapNode } from '@/api/types'
+import { t as tr } from '@/i18n'
 
 /**
- * 思维导图导出（参考 markmap-cli 的独立重渲染方案）：
+ * 导图导出（参考 markmap-cli 的独立重渲染方案）：
  * - 离屏重新渲染一棵全新 SVG，与页面上的缩放/可视状态完全解耦（无需先切到导图页签）；
  * - 去掉 markmap 挂在根 <g> 的 pan/zoom transform，内容布局坐标 == 用户坐标，
  *   viewBox 紧贴内容 bbox，杜绝"内容缩成一团 + 大片空白"；
@@ -96,7 +96,7 @@ function convertForeignObjectsToText(svg: SVGSVGElement, textColor: string) {
       // 用 div 的实际计算字体量取基线度量，保证与排版一致
       const cs = window.getComputedStyle(div)
       ctx.font = cs.font || `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`
-      const m = ctx.measureText('中g')
+      const m = ctx.measureText(tr('ui.a53ca2b4'))
       const ascent = m.fontBoundingBoxAscent || FONT_SIZE
       const descent = m.fontBoundingBoxDescent || FONT_SIZE * 0.25
       const lineHeight = parseFloat(cs.lineHeight) || ascent + descent
@@ -125,8 +125,8 @@ function convertForeignObjectsToText(svg: SVGSVGElement, textColor: string) {
  * @returns 含 XML 声明的序列化结果与内容尺寸
  */
 async function renderStandalone(tree: MapNode): Promise<{ xml: string; w: number; h: number }> {
-  const theme = useThemeStore()
-  const isDark = theme.resolved === 'dark'
+  // 主题生效态统一落在 <html>.dark（见 stores/theme.ts apply），utils 不反向依赖 store
+  const isDark = document.documentElement.classList.contains('dark')
   const bg = isDark ? '#171a21' : '#ffffff'
   const textColor = isDark ? '#d7dbe4' : '#2c3345'
 
@@ -159,12 +159,12 @@ async function renderStandalone(tree: MapNode): Promise<{ xml: string; w: number
     await new Promise((r) => setTimeout(r, 250))
 
     const rootG = svg.querySelector('g') as SVGGElement | null
-    if (!rootG) throw new Error('导图内容为空')
+    if (!rootG) throw new Error(tr('ui.80f5d4ad'))
     // 关键：去掉 pan/zoom，内容布局坐标即用户坐标，viewBox 才能与内容对齐
     rootG.removeAttribute('transform')
 
     const bbox = rootG.getBBox()
-    if (bbox.width <= 0 || bbox.height <= 0) throw new Error('导图内容为空')
+    if (bbox.width <= 0 || bbox.height <= 0) throw new Error(tr('ui.80f5d4ad'))
     const pad = 20
     const minX = bbox.x - pad
     const minY = bbox.y - pad
@@ -229,30 +229,30 @@ export async function renderMindmapBlob(tree: MapNode, kind: MindmapExportKind):
   canvas.width = Math.round(w * scale)
   canvas.height = Math.round(h * scale)
   const ctx = canvas.getContext('2d')
-  if (!ctx) throw new Error('画布不可用')
+  if (!ctx) throw new Error(tr('ui.d68349a9'))
 
   const blobUrl = URL.createObjectURL(new Blob([xml], { type: 'image/svg+xml;charset=utf-8' }))
   try {
     const img = new Image()
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve()
-      img.onerror = () => reject(new Error('渲染导图图像失败'))
+      img.onerror = () => reject(new Error(tr('ui.8e6eeb6f')))
       img.src = blobUrl
     })
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
     const png = await new Promise<Blob | null>((r) => canvas.toBlob(r, 'image/png'))
-    if (!png) throw new Error('PNG 编码失败')
+    if (!png) throw new Error(tr('ui.72a9d177'))
     return png
   } finally {
     URL.revokeObjectURL(blobUrl)
   }
 }
 
-/** 下载思维导图：svg 为矢量原样；png 按内容 3 倍光栅化（上限 10000px） */
+/** 下载导图：svg 为矢量原样；png 按内容 3 倍光栅化（上限 10000px） */
 export async function exportMindmap(
   tree: MapNode,
   kind: MindmapExportKind,
-  filename = '思维导图',
+  filename = tr('ui.b5cca2e4'),
 ): Promise<void> {
   const blob = await renderMindmapBlob(tree, kind)
   const a = document.createElement('a')

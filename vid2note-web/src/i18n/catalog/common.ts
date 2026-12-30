@@ -1,0 +1,43 @@
+import type { Catalog } from './types'
+
+const common: Catalog = {
+  'common.confirm': ['确定', 'OK'],
+  'common.cancel': ['取消', 'Cancel'],
+  'common.save': ['保存', 'Save'],
+  'common.delete': ['删除', 'Delete'],
+  'common.edit': ['编辑', 'Edit'],
+  'common.close': ['关闭', 'Close'],
+  'common.back': ['返回', 'Back'],
+  'common.copy': ['复制', 'Copy'],
+  'common.retry': ['重试', 'Retry'],
+  'common.refresh': ['刷新', 'Refresh'],
+  'common.more': ['更多', 'More'],
+  'common.search': ['搜索', 'Search'],
+  'common.loading': ['加载中…', 'Loading…'],
+  'common.success': ['成功', 'Success'],
+  'common.fail': ['失败', 'Failed'],
+  'common.settings.systemLang.title': ['系统语言', 'Interface language'],
+  'common.settings.systemLang.desc': [
+    '切换界面文案与组件库语言（中文 / English）；内容语言仍由第一语言 / 第二语言设置决定。',
+    'Switch interface text and component library language (Chinese / English); content language still follows the First/Second language settings in Learning.',
+  ],
+  'common.nodeCount': ['{n} 个节点', '{n} node | {n} nodes'],
+  'common.totalCount': ['共 {n} 条', '{n} item | {n} items'],
+  'common.listSep': ['、', ', '],
+  'common.punct.lparen': ['（', ' ('],
+  'common.punct.rparen': ['）', ')'],
+  'common.punct.rparenPeriod': ['）。', '). '],
+  'common.punct.period': ['。', '. '],
+  'common.punct.comma': ['，', ', '],
+  'common.punct.colon': ['：', ': '],
+  'common.punct.semi': ['；', '; '],
+  'common.punct.lquote': ['「', '“'],
+  'common.punct.rquote': ['」', '”'],
+  'common.punct.rquoteQ': ['」？', '”?'],
+  'common.punct.rquoteColon': ['」：', '”: '],
+  'common.playerTip.repeatOne': ['单句复读 (Q)', 'Repeat sentence (Q)'],
+  'common.playerTip.mask': ['遮挡板 (S)', 'Mask subtitles (S)'],
+  'common.playerTip.learnMode': ['学习模式：逐句复读 / AB / 遮挡板 / 点词查词', 'Learn mode: sentence repeat / AB / mask / word lookup'],
+}
+
+export default common

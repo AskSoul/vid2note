@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import {
@@ -122,9 +123,9 @@ async function loadVocab() {
 async function genVocab() {
   try {
     await regenTask(props.taskId, ['vocab'])
-    ElMessage.success('词汇表生成已加入队列，完成后自动出现')
+    ElMessage.success(tr('player.1d5fde72'))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '请求失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('player.78263482'))
   }
 }
 
@@ -191,7 +192,7 @@ function onExplain() {
   if (!picked.value.size) return
   const orders = [...picked.value].map((s) => sentIndexOf(s)).sort((a, b) => a - b)
   if (orders[orders.length - 1] - orders[0] + 1 !== orders.length) {
-    ElMessage.warning('选择的字幕句子必须相邻')
+    ElMessage.warning(tr('player.5a7452bc'))
     return
   }
   explainInitial.value = [...picked.value]
@@ -257,18 +258,18 @@ async function onAction(name: 'explain' | 'fav' | 'note' | 'copy', sentIdx: numb
     try {
       const fav = await toggleSentFav(props.taskId, sentIdx)
       emit('favtoggled', sentIdx, fav)
-      ElMessage.success(fav ? '已收藏该句子' : '已取消收藏')
+      ElMessage.success(fav ? tr('player.7f1402f3') : tr('player.070d25b5'))
     } catch (e) {
-      ElMessage.error(e instanceof Error ? e.message : '操作失败')
+      ElMessage.error(e instanceof Error ? e.message : tr('player.e63294c6'))
     }
     return
   }
   if (name === 'copy') {
     try {
       await navigator.clipboard.writeText(sent.text)
-      ElMessage.success('句子已复制')
+      ElMessage.success(tr('player.7a81646d'))
     } catch {
-      ElMessage.error('复制失败（浏览器未授权剪贴板）')
+      ElMessage.error(tr('player.a1b681e8'))
     }
   }
 }
@@ -291,9 +292,9 @@ async function onEditSave(sentIdx: number, text: string) {
   try {
     await saveCues(props.taskId, nextCues)
     emit('cues', nextCues)
-    ElMessage.success('字幕已保存')
+    ElMessage.success(tr('player.a1f76488'))
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '字幕保存失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('player.88076f99'))
   }
 }
 
@@ -321,10 +322,10 @@ export default { name: 'LearnPanel' }
 <template>
   <div class="learn-panel" @click.stop :style="{ '--tx-text-scale': String(uiPrefs.textScaleTranscript) }">
     <div class="lp-head">
-      <span class="lp-title">字幕</span>
-      <span class="lp-sub">{{ sentences.length }} 句</span>
+      <span class="lp-title">{{ $t('player.fc9d61f9') }}</span>
+      <span class="lp-sub">{{ sentences.length }} {{ $t('player.cb8b3f28') }}</span>
       <span style="flex: 1" />
-      <button class="lp-close" title="收起字幕板块" @click="emit('close')">
+      <button class="lp-close" :title="$t('player.8d6f20b3')" @click="emit('close')">
         <el-icon :size="16"><Close /></el-icon>
       </button>
     </div>
@@ -398,7 +399,7 @@ export default { name: 'LearnPanel' }
     <!-- 已收藏句 -->
     <div v-show="view === 'favs'" class="lp-body">
       <div class="lp-list" data-select-scope :class="{ 'pick-mode': pickMode }">
-        <div v-if="!favSents.length" class="lp-empty">还没有收藏句子——点击句子左侧竖三点 → ⭐ 收藏</div>
+        <div v-if="!favSents.length" class="lp-empty">{{ $t('player.ae5b0b00') }}</div>
         <SentRow
           v-for="sent in favSents"
           :key="sent.startIdx"
@@ -433,13 +434,13 @@ export default { name: 'LearnPanel' }
 
     <!-- 词汇 -->
     <div v-show="view === 'vocab'" class="lp-body">
-      <div v-if="vocabLoading" class="lp-empty">词汇表加载中…</div>
+      <div v-if="vocabLoading" class="lp-empty">{{ $t('player.3d5f6a3b') }}</div>
       <template v-else-if="vocabWords && vocabWords.length">
         <VocabView :words="vocabWords" :sentences="sentences" :dark="true" :task-id="taskId" @sent="(idx) => emit('seek', sentences[sentIndexOf(idx)]?.s ?? 0)" />
       </template>
       <div v-else class="lp-empty">
-        <p>词汇表尚未生成（仅英文视频，转写完成后自动生成）</p>
-        <el-button size="small" :icon="RefreshRight" @click="genVocab">立即生成词汇表</el-button>
+        <p>{{ $t('player.b8a7beac') }}</p>
+        <el-button size="small" :icon="RefreshRight" @click="genVocab">{{ $t('player.7bbb37ff') }}</el-button>
       </div>
     </div>
 

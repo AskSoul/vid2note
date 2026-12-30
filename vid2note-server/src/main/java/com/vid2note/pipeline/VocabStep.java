@@ -387,7 +387,7 @@ public class VocabStep implements PipelineStep {
         }
         try {
             return om.readTree(json.substring(l, r + 1));
-        } catch (Exception e) {
+        } catch (Exception e) { log.debug("解析词汇结果失败，按空数组处理: {}", e.getClass().getSimpleName());
             return om.createArrayNode();
         }
     }

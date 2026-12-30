@@ -55,7 +55,7 @@ public class FfmpegClient {
                     while ((line = r.readLine()) != null) {
                         stderr.append(line).append('\n');
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ignored) { /* 进程输出读取失败可忽略 */
                 }
             });
             err.setDaemon(true);
@@ -100,7 +100,7 @@ public class FfmpegClient {
                     while ((line = r.readLine()) != null) {
                         stderr.append(line).append('\n');
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ignored) { /* 进程输出读取失败可忽略 */
                 }
             });
             err.setDaemon(true);
@@ -146,7 +146,7 @@ public class FfmpegClient {
                     while ((line = r.readLine()) != null) {
                         stderr.append(line).append('\n');
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ignored) { /* 进程输出读取失败可忽略 */
                 }
             });
             err.setDaemon(true);
@@ -201,7 +201,7 @@ public class FfmpegClient {
                     while ((line = r.readLine()) != null) {
                         stderr.append(line).append('\n');
                     }
-                } catch (Exception ignored) {
+                } catch (Exception ignored) { /* 进程输出读取失败可忽略 */
                 }
             });
             err.setDaemon(true);
@@ -409,7 +409,7 @@ public class FfmpegClient {
                 if (!sb.isEmpty()) {
                     log.warn("{} stderr: {}", scene, sb);
                 }
-            } catch (Exception ignored) {
+            } catch (Exception ignored) { /* 进程输出读取/关闭失败可忽略 */
             }
         });
         err.setDaemon(true);

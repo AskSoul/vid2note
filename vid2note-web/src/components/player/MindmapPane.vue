@@ -1,20 +1,43 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { t as tr } from '@/i18n'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Markmap } from 'markmap-view'
 import { zoomIdentity, type ZoomTransform } from 'd3'
 import type { MapNode } from '@/api/types'
+import { adaptMindmapTree as adapt, buildMapErrorTree, initialExpandLevelFor } from '@/utils/mindmap'
 
 /**
- * 思维导图（F7 + 增强）：
+ * 导图（F7 + 增强）：
  * - markmap-view 本地打包渲染，暗色适配，阶梯式 fit + ResizeObserver/IntersectionObserver 自动重适配；
  * - 全网页（页面内铺满）/ 全屏（系统全屏）查看；
- * - 导出由 utils/mindmapExport.ts 独立离屏重渲染完成，与页面缩放状态解耦。
+ * - 导出由 utils/mindmapExport.ts 独立离屏重渲染完成，与页面缩放状态解耦；
+ * - 2026-12-28：节点时间戳胶囊点击 emit('seek')、大树默认折叠骨架、过期提示、LLM 失败原因占位树。
+ * - 2026-12-29 #107：去掉界面时间胶囊，改用隐藏锚点（带 data-t 的文字包装）点击节点文字跳转；
+ *   节点圆圈仍负责折叠/展开；导出仍不带锚点/时间戳。
+ * - 2026-12-29 #110：祖先锚点继承（utils/mindmap.ts adaptMindmapTree）——自身/子节点均无锚点的节点继承父/祖先有效锚点，
+ *   整树可见文字均可点击；整树完全无锚点的极端情况仍不可点。
  */
-const props = defineProps<{ tree: MapNode | null }>()
+const props = withDefaults(
+  defineProps<{
+    tree: MapNode | null
+    stale?: boolean
+    /** LLM 导图生成失败原因（导图缺失时展示失败原因占位树） */
+    mapError?: string | null
+  }>(),
+  { stale: false, mapError: null },
+)
+const emit = defineEmits<{ (e: 'seek', t: number): void }>()
 
 const svgEl = ref<SVGSVGElement>()
 const wrapEl = ref<HTMLElement>()
 const expanded = ref(false)
+/** 实际渲染树：正常导图优先；缺失且记录失败原因时用「导图生成失败」原因树占位 */
+const displayTree = computed<MapNode | null>(() => {
+  if (props.tree) return props.tree
+  if (props.mapError) return buildMapErrorTree(props.mapError)
+  return null
+})
+const emptyText = computed(() => tr('player.68946a27'))
 /** 本容器是否处于系统全屏（fullscreenchange 驱动）：map-tools 全屏态显示「退出全屏」入口 */
 const fullscreen = ref(false)
 let mm: ReturnType<typeof Markmap.create> | null = null
@@ -37,13 +60,28 @@ const onFsChange = () => {
 }
 
 /** markmap 要求 children 必为数组；后端 NON_EMPTY 序列化可能省略该字段 */
-interface PureNode {
-  content: string
-  children: PureNode[]
+
+/** 点击节点文字/文字区域（带 data-t 的隐藏锚点包装）→ 跳转视频秒数；捕获阶段拦截，节点圆圈仍走 markmap 折叠/展开 */
+function onSvgClick(e: MouseEvent): void {
+  const hit = (e.target as Element | null)?.closest?.('[data-t]') as HTMLElement | null
+  if (!hit) return
+  e.preventDefault()
+  e.stopPropagation()
+  const t = Number(hit.dataset.t)
+  if (Number.isFinite(t)) emit('seek', t)
 }
 
-function adapt(tree: MapNode): PureNode {
-  return { content: tree.content, children: (tree.children ?? []).map(adapt) }
+/** hover 轻微高亮可点击节点文字（内联 transition + 事件委托，不依赖 scoped :deep 样式） */
+function onSvgHover(e: MouseEvent): void {
+  const hit = (e.target as Element | null)?.closest?.('[data-t]') as HTMLElement | null
+  if (hit) hit.style.background = 'rgba(91, 140, 255, 0.14)'
+}
+
+function onSvgLeaveHover(e: MouseEvent): void {
+  const hit = (e.target as Element | null)?.closest?.('[data-t]') as HTMLElement | null
+  if (!hit) return
+  if (e.relatedTarget && hit.contains(e.relatedTarget as Node)) return
+  hit.style.background = ''
 }
 
 /** 容器可见且有实际尺寸才允许 fit；隐藏（0 尺寸）时 fit 会把缩放钳到 maxZoom，回来只剩根节点 */
@@ -154,17 +192,18 @@ function onSvgInteract() {
 }
 
 function init() {
-  if (!svgEl.value || !props.tree) return
+  const tree = displayTree.value
+  if (!svgEl.value || !tree) return
   mm = Markmap.create(
     svgEl.value,
     {
-      initialExpandLevel: -1,
+      initialExpandLevel: initialExpandLevelFor(tree),
       duration: 200,
       spacingVertical: 6,
       spacingHorizontal: 90,
       maxWidth: 280,
     },
-    adapt(props.tree),
+    adapt(tree),
   )
   steppedFit()
   fitSoon()
@@ -172,9 +211,10 @@ function init() {
 
 /** 重置导图：用原始数据重渲染（清除缩放/平移/手动折叠），并重新适配视口 */
 function resetView() {
-  if (!mm || !props.tree) return
+  const tree = displayTree.value
+  if (!mm || !tree) return
   try {
-    mm.setData(adapt(props.tree))
+    mm.setData(adapt(tree))
     steppedFit()
     fitSoon()
   } catch {
@@ -234,23 +274,23 @@ onMounted(() => {
   svgEl.value?.addEventListener('wheel', onSvgInteract, { capture: true, passive: true })
   svgEl.value?.addEventListener('mousedown', onSvgInteract, { capture: true })
   svgEl.value?.addEventListener('touchstart', onSvgInteract, { capture: true, passive: true })
+  svgEl.value?.addEventListener('click', onSvgClick, true)
+  svgEl.value?.addEventListener('mouseover', onSvgHover, true)
+  svgEl.value?.addEventListener('mouseout', onSvgLeaveHover, true)
   window.addEventListener('resize', onWinResize)
   window.addEventListener('keydown', onKeydown)
   document.addEventListener('fullscreenchange', onFsChange)
 })
 
-watch(
-  () => props.tree,
-  (t) => {
-    if (mm && t) {
-      mm.setData(adapt(t))
-      steppedFit()
-      fitSoon()
-    } else if (!mm && t) {
-      init()
-    }
-  },
-)
+watch(displayTree, (t) => {
+  if (mm && t) {
+    mm.setData(adapt(t))
+    steppedFit()
+    fitSoon()
+  } else if (!mm && t) {
+    init()
+  }
+})
 
 onBeforeUnmount(() => {
   timers.forEach(clearTimeout)
@@ -260,6 +300,9 @@ onBeforeUnmount(() => {
   svgEl.value?.removeEventListener('wheel', onSvgInteract, { capture: true })
   svgEl.value?.removeEventListener('mousedown', onSvgInteract, { capture: true })
   svgEl.value?.removeEventListener('touchstart', onSvgInteract, { capture: true })
+  svgEl.value?.removeEventListener('click', onSvgClick, true)
+  svgEl.value?.removeEventListener('mouseover', onSvgHover, true)
+  svgEl.value?.removeEventListener('mouseout', onSvgLeaveHover, true)
   window.removeEventListener('resize', onWinResize)
   window.removeEventListener('keydown', onKeydown)
   document.removeEventListener('fullscreenchange', onFsChange)
@@ -277,19 +320,20 @@ defineExpose({ resetView, toggleExpanded, toggleFullscreen, expanded })
 <template>
   <div ref="wrapEl" class="mindmap-wrap" :class="{ expanded }">
     <svg ref="svgEl" class="mindmap-svg" />
+    <div v-if="stale" class="map-stale" role="status">{{ $t('player.e50b2054') }}</div>
     <div class="map-tools">
-      <button class="map-btn" title="恢复初始展开状态与视口位置" @click="resetView">↺ 重置</button>
+      <button class="map-btn" :title="$t('player.f4da0baf')" @click="resetView">{{ $t('player.fb32eb84') }}</button>
       <!-- 全网页按钮在全屏态隐藏（fixed 覆盖层在 top layer 下不显示，避免误触）；
            全屏态按钮变「退出全屏」——全网页/全屏态 tabs-regen 不可见，本行是唯一退出入口 -->
-      <button v-if="!fullscreen" class="map-btn" :title="expanded ? '退出全网页' : '全网页查看'" @click="toggleExpanded">
-        {{ expanded ? '⤡ 退出全网页' : '⤢ 全网页' }}
+      <button v-if="!fullscreen" class="map-btn" :title="expanded ? $t('player.172c487d') : $t('player.756ece7e')" @click="toggleExpanded">
+        {{ expanded ? $t('player.5bb0c56e') : $t('player.559867ca') }}
       </button>
-      <button class="map-btn" :title="fullscreen ? '退出全屏（Esc 同效）' : '全屏'" @click="toggleFullscreen">
-        {{ fullscreen ? '⤡ 退出全屏' : '⛶ 全屏' }}
+      <button class="map-btn" :title="fullscreen ? $t('player.3a9583f2') : $t('player.9ebc5039')" @click="toggleFullscreen">
+        {{ fullscreen ? $t('player.934521a8') : $t('player.1d8babbe') }}
       </button>
     </div>
-    <div v-if="!tree" class="muted" style="position: absolute; inset: 0; display: flex; align-items: center; justify-content: center">
-      暂无思维导图（未生成总结时不会产出导图）
+    <div v-if="!displayTree" class="muted map-empty">
+      {{ emptyText }}
     </div>
   </div>
 </template>
@@ -323,13 +367,41 @@ defineExpose({ resetView, toggleExpanded, toggleFullscreen, expanded })
   font-size: 13px;
   line-height: 1.35;
 }
+.map-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 16px;
+  text-align: center;
+}
+.map-stale {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  z-index: 4;
+  max-width: calc(100% - 24px);
+  padding: 4px 10px;
+  border-radius: 6px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  color: #b45309;
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
 .map-tools {
   position: absolute;
   top: 10px;
   right: 12px;
-  display: flex;
+  display: none;
   gap: 8px;
   z-index: 5;
+}
+.mindmap-wrap.expanded .map-tools,
+.mindmap-wrap:fullscreen .map-tools {
+  display: flex;
 }
 .map-btn {
   background: var(--v2n-panel-2);

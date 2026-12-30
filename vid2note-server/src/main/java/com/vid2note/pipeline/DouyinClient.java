@@ -121,7 +121,6 @@ public class DouyinClient {
             throw new BizException("移动端接口响应异常");
         }
 
-        String title = a.path("desc").asText(null);
         Double durationSec = null;
         double ms = a.path("duration").asDouble(0);
         if (ms > 0) {
@@ -141,16 +140,22 @@ public class DouyinClient {
         if (videoUrl == null) {
             throw new BizException("接口未返回可用的视频地址");
         }
-        // #60：作者（author.nickname/uid）、发布时间（create_time 秒级）、简介（desc 原文，标题取首行截断）
+        // #60：作者（author.nickname/uid）、发布时间（create_time 秒级）、简介/标题
         JsonNode author = a.path("author");
         String authorName = author.path("nickname").asText(null);
         String authorId = author.hasNonNull("sec_uid") ? author.path("sec_uid").asText()
                 : (author.hasNonNull("uid") ? author.path("uid").asText() : null);
         Long createTime = a.hasNonNull("create_time") ? a.get("create_time").asLong() : null;
-        String descFull = a.path("desc").asText(null);
-        String titleShort = descFull == null ? title
-                : (descFull.length() > 60 ? descFull.substring(0, 60) : descFull);
-        return new DouyinInfo(titleShort, durationSec, cover, videoUrl, parseVariants(a),
+        // 2026-12-24：feed 的 desc 约 100 字处会截断并附加「……版本过低，升级后可展示全部信息」；
+        // share_info.share_title / caption 保留完整正文与话题，优先取它们作为标题和简介，不再截断到 60 字。
+        // （卡片/标题栏由前端自行省略，数据库仍由 TaskService truncate 500 兜底）
+        String descRaw = textOrNull(a.path("desc"));
+        String caption = textOrNull(a.path("caption"));
+        String shareTitle = textOrNull(a.path("share_info").path("share_title"));
+        String fullText = firstNonBlank(shareTitle, caption, descRaw);
+        String title = fullText == null ? null : fullText.replaceAll("\\s+", " ").trim();
+        String descFull = fullText;
+        return new DouyinInfo(title, durationSec, cover, videoUrl, parseVariants(a),
                 authorName, authorId, createTime, descFull);
     }
 
@@ -179,6 +184,26 @@ public class DouyinClient {
         }
         out.sort((x, y) -> y.height() - x.height());
         return out;
+    }
+
+    private static String textOrNull(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        String s = node.asText(null);
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    private static String firstNonBlank(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String v : values) {
+            if (v != null && !v.isBlank()) {
+                return v;
+            }
+        }
+        return null;
     }
 
     /** gear_name 中的像素高度（adaptive_1080_0 → 1080），解析不出返回 0 */

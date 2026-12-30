@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed } from 'vue'
 import { Monitor, Moon, Sunny } from '@element-plus/icons-vue'
 import { useThemeStore, type ThemeMode } from '@/stores/theme'
@@ -13,9 +14,9 @@ const cycles: ThemeMode[] = ['system', 'light', 'dark']
 const current = computed(() => cycles.find((m) => m === theme.mode) ?? 'system')
 
 const meta: Record<ThemeMode, { label: string; icon: typeof Monitor; next: ThemeMode; nextLabel: string }> = {
-  system: { label: '系统', icon: Monitor, next: 'light', nextLabel: '浅色' },
-  light: { label: '浅色', icon: Sunny, next: 'dark', nextLabel: '深色' },
-  dark: { label: '深色', icon: Moon, next: 'system', nextLabel: '系统' },
+  system: { get label() { return tr('ui.0f8b0a51') }, icon: Monitor, next: 'light', get nextLabel() { return tr('ui.301f43a7') } },
+  light: { get label() { return tr('ui.301f43a7') }, icon: Sunny, next: 'dark', get nextLabel() { return tr('ui.f779f5aa') } },
+  dark: { get label() { return tr('ui.f779f5aa') }, icon: Moon, next: 'system', get nextLabel() { return tr('ui.0f8b0a51') } },
 }
 
 function onClick() {
@@ -26,7 +27,7 @@ function onClick() {
 
 <template>
   <!-- 不用悬浮气泡：原生 title，悬停即提示当前模式 -->
-  <button class="theme-btn" :title="`${meta[current].label}，点击切换到${meta[current].nextLabel}`" @click="onClick">
+  <button class="theme-btn" :title="$t('ui.6dbf63b8', [meta[current].label, meta[current].nextLabel])" @click="onClick">
     <el-icon :size="16" class="spin"><component :is="meta[current].icon" /></el-icon>
   </button>
 </template>

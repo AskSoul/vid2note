@@ -1,4 +1,5 @@
 <script lang="ts">
+import { t as tr } from '@/i18n'
 import type { InjectionKey, Ref } from 'vue'
 /** 讲解选句模式（TranscriptPane/LearnPanel provide，句行 inject）：true=点击句行切换选中打勾而非跳转。
  *  走 inject 而非 prop：模式开关只被点击处理器读取、不参与渲染，切换不触发行重渲（千行列表防卡死） */
@@ -7,7 +8,7 @@ export const SENT_PICK_MODE_KEY: InjectionKey<Ref<boolean>> = Symbol('sentRowPic
 
 <script setup lang="ts">
 import { computed, inject, ref, watch } from 'vue'
-import { ChatDotRound, Check, Close, EditPen, Star, StarFilled } from '@element-plus/icons-vue'
+import { ChatDotRound, Check, Close, EditPen, StarFilled } from '@element-plus/icons-vue'
 import type { Sentence } from '@/utils/transcript'
 import type { SubLang, VideoLang } from '@/utils/lang'
 import { shortTime } from '@/utils/format'
@@ -122,7 +123,7 @@ const chunkLvMap = computed<Map<number, number> | null>(() => {
   if (!wordToks.length) return null
   const m = new Map<number, number>()
   for (const it of items) {
-    const parts = (it.w ?? '').toLowerCase().match(/[a-z][a-z'’\-]*/g)
+    const parts = (it.w ?? '').toLowerCase().match(/[a-z][a-z'’-]*/g)
     if (!parts || !parts.length) continue
     for (let s = 0; s <= wordToks.length - parts.length; s++) {
       let ok = true
@@ -182,8 +183,8 @@ function lineTarget(which: 'main' | 'sec'): { kind: 'orig' } | { kind: 'i18n'; l
 /** 编辑器行标签（主行/副行 + 原文/中文译文/英文译文） */
 function lineLabelText(which: 'main' | 'sec'): string {
   const tg = lineTarget(which)
-  const lang = tg.kind === 'orig' ? '原文' : tg.lang === 'zh' ? '中文译文' : '英文译文'
-  return `${which === 'main' ? '主行' : '副行'} · ${lang}`
+  const lang = tg.kind === 'orig' ? tr('player.ff8195a9') : tg.lang === 'zh' ? tr('player.9b3c28de') : tr('player.bcd782ba')
+  return `${which === 'main' ? tr('player.9d84cd71') : tr('player.9182223b')} · ${lang}`
 }
 
 function startEdit() {
@@ -256,6 +257,7 @@ function onTokenClick(tk: WordToken, ev: MouseEvent) {
     <div class="row-main">
       <SentMenu
         auto-close
+        up
         :dark="dark"
         :fav="fav"
         @open="(v) => { menuOpen = v; emit('menuopen', v) }"
@@ -270,9 +272,9 @@ function onTokenClick(tk: WordToken, ev: MouseEvent) {
             v-if="spkActive && sent.spk !== undefined"
             class="spk-badge"
             :style="{ background: speakerColor(sent.spk).bg, color: speakerColor(sent.spk).fg }"
-            :title="'该句发言人：' + speakerLabel(sent.spk)"
+            :title="$t('player.2279fd45') + speakerLabel(sent.spk)"
           >{{ speakerLabel(sent.spk) }}</span>
-          <el-icon v-if="fav" class="fav-star" :size="12" title="已收藏"><StarFilled /></el-icon>
+          <el-icon v-if="fav" class="fav-star" :size="12" :title="$t('player.346b1ea7')"><StarFilled /></el-icon>
         </div>
         <div v-if="editing" class="sent-edit" @click.stop>
           <template v-if="sec">
@@ -283,10 +285,10 @@ function onTokenClick(tk: WordToken, ev: MouseEvent) {
           </template>
           <textarea v-else v-model="editText" rows="2" @keydown.enter.ctrl.prevent="saveEdit" @keydown.esc="editing = false" />
           <div class="sent-edit-bar">
-            <span class="edit-hint">{{ sec ? '双语编辑 · 各行变化分别保存（Ctrl+Enter 确认）' : '整句替换保存（Ctrl+Enter 确认）' }}</span>
-            <el-button size="small" text @click="editing = false">取消</el-button>
+            <span class="edit-hint">{{ sec ? $t('player.8dadfbc8') : $t('player.5e4a37f2') }}</span>
+            <el-button size="small" text @click="editing = false">{{ $t('player.e2700635') }}</el-button>
             <el-button size="small" type="primary" @click="saveEdit">
-              <el-icon style="margin-right: 2px"><Check /></el-icon>保存
+              <el-icon style="margin-right: 2px"><Check /></el-icon>{{ $t('player.4c092f5a') }}
             </el-button>
           </div>
         </div>
@@ -296,7 +298,7 @@ function onTokenClick(tk: WordToken, ev: MouseEvent) {
             <span
               v-if="isMaskedTk(tk, ti)"
               class="cloze-mask"
-              title="点击揭示单词"
+              :title="$t('player.f1b93529')"
               @click.stop="revealTk(ti)"
             >{{ tk.text }}</span>
             <span
@@ -316,11 +318,11 @@ function onTokenClick(tk: WordToken, ev: MouseEvent) {
         <!-- 副字幕行（双语字幕同步）：主字幕下、笔记预览上；挖空模式隐藏（防看译文抄答案） -->
         <div v-if="sec && !cloze" class="sent-sec">{{ sec }}</div>
         <!-- 编辑笔（右上角唯一）：双语时点开主/副行同屏编辑，原文行改 cue、译文行写人工译文 -->
-        <button v-if="!editing" class="edit-btn" title="编辑这句字幕（双语时两行同屏编辑）" @click.stop="startEdit">
+        <button v-if="!editing" class="edit-btn" :title="$t('player.59abc55d')" @click.stop="startEdit">
           <el-icon :size="13"><EditPen /></el-icon>
         </button>
         <!-- 讲解选句勾：常挂 DOM，由容器 .pick-mode 类 + picked 状态控显 -->
-        <span v-if="!editing" class="pick-check" :class="{ picked }" title="已选择讲解">
+        <span v-if="!editing" class="pick-check" :class="{ picked }" :title="$t('player.abf6c9e0')">
           <el-icon :size="14"><Check /></el-icon>
         </span>
       </div>
@@ -329,15 +331,15 @@ function onTokenClick(tk: WordToken, ev: MouseEvent) {
     <!-- 笔记指示（句子文本下方）：默认展开部分笔记，× 收起回对话气泡图标 -->
     <div v-if="note" class="note-line">
       <template v-if="!noteOpen">
-        <button class="note-chip" title="查看笔记" @click.stop="noteOpen = true">
+        <button class="note-chip" :title="$t('player.3cd3bc5d')" @click.stop="noteOpen = true">
           <el-icon :size="13"><ChatDotRound /></el-icon>
         </button>
       </template>
       <template v-else>
-        <button class="note-close" title="收起笔记预览" @click.stop="noteOpen = false">
+        <button class="note-close" :title="$t('player.24c7a24a')" @click.stop="noteOpen = false">
           <el-icon :size="12"><Close /></el-icon>
         </button>
-        <div class="note-part" title="打开笔记页" @click.stop="emit('action', 'note', props.sent.startIdx)">
+        <div class="note-part" :title="$t('player.7c4db9f5')" @click.stop="emit('action', 'note', props.sent.startIdx)">
           <div class="note-md" v-html="noteHtml" />
         </div>
       </template>

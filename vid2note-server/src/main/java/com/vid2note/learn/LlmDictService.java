@@ -182,7 +182,7 @@ public class LlmDictService {
     private void generate(long userId, long rowId) throws Exception {
         UserProvider p = providerService.active(userId, ProviderService.KIND_LLM);
         if (p == null) {
-            throw new BizException("未配置启用中的大模型供应商（设置 → 大模型），无法生成 LLM 词典");
+            throw new BizException("未配置启用中的大模型供应商（设置 → 供应商），无法生成 LLM 词典");
         }
         String apiKey = providerService.decryptKey(p);
 
@@ -217,7 +217,7 @@ public class LlmDictService {
     /** 主库缺音标的纯单词（短语/数字杂项由查词自愈兜底，不进批量生成） */
     private List<Target> collectTargets() throws Exception {
         List<Target> targets = new ArrayList<>();
-        try (Connection conn = DictLibraryService.openReadOnly(lib.builtinDbPath().toString())) {
+        try (Connection conn = DictSqliteSupport.openReadOnly(lib.builtinDbPath().toString())) {
             if (conn == null) {
                 return targets;
             }
@@ -245,7 +245,7 @@ public class LlmDictService {
     /** 从主库复制全部纯单词词条到生成库（含已有音标/释义/词形） */
     private void buildBaseDb() throws Exception {
         Files.createDirectories(llmDbPath().getParent());
-        try (Connection conn = DriverManager.getConnection(lib.sqliteUrl(llmDbPath()))) {
+        try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(llmDbPath()))) {
             try (Statement st = conn.createStatement()) {
                 st.execute("PRAGMA journal_mode=WAL");
                 st.execute("CREATE TABLE IF NOT EXISTS entries(word TEXT PRIMARY KEY COLLATE NOCASE, "
@@ -263,7 +263,7 @@ public class LlmDictService {
     /** 目标词中生成库仍缺对应音标的（断点续跑：已补齐的自动跳过） */
     private List<Target> collectPending(List<Target> targets) throws Exception {
         List<Target> pending = new ArrayList<>();
-        try (Connection conn = DriverManager.getConnection(lib.sqliteUrl(llmDbPath()));
+        try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(llmDbPath()));
              PreparedStatement ps = conn.prepareStatement(
                      "SELECT phonetic, us_phonetic FROM entries WHERE word = ? COLLATE NOCASE")) {
             for (Target t : targets) {
@@ -400,8 +400,8 @@ public class LlmDictService {
 
     /** 音标输出归一化 + 白名单校验，不合法返回空串 */
     private String sanitize(String raw, boolean british) {
-        String s = DictLibraryService.normalizePhonetic(raw, british);
-        return DictLibraryService.isValidIpa(s) ? s : "";
+        String s = DictPhonetics.normalizePhonetic(raw, british);
+        return DictPhonetics.isValidIpa(s) ? s : "";
     }
 
     /** 只写缺失侧（CASE 按需覆盖），已有音标不覆盖 */
@@ -409,7 +409,7 @@ public class LlmDictService {
         if (ups.isEmpty()) {
             return;
         }
-        try (Connection conn = DriverManager.getConnection(lib.sqliteUrl(llmDbPath()));
+        try (Connection conn = DriverManager.getConnection(DictSqliteSupport.sqliteUrl(llmDbPath()));
              PreparedStatement ps = conn.prepareStatement(
                      "UPDATE entries SET phonetic = CASE WHEN ? THEN ? ELSE phonetic END, "
                              + "us_phonetic = CASE WHEN ? THEN ? ELSE us_phonetic END WHERE word = ? COLLATE NOCASE")) {
@@ -429,7 +429,7 @@ public class LlmDictService {
     private void backfillMainDb() throws Exception {
         long n = 0;
         try (Connection mc = DriverManager.getConnection("jdbc:sqlite:" + lib.builtinDbPath());
-             Connection gc = DictLibraryService.openReadOnly(llmDbPath().toString())) {
+             Connection gc = DictSqliteSupport.openReadOnly(llmDbPath().toString())) {
             if (gc == null) {
                 return;
             }

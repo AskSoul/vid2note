@@ -17,14 +17,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY requirements.txt .
+COPY requirements.txt requirements.lock.txt ./
 # CPU 版 torch（GPU 部署时替换为对应 cuXXX wheel 或使用 nvidia runtime）。
 # pytorch CPU 索引上个别依赖轮子元数据异常（typing-extensions），先从清华镜像预装 torch 依赖，
 # 避免 pip 回退到源码构建时在 pytorch 索引内找不到构建依赖（flit_core）。
 RUN pip install -i ${PIP_INDEX} \
         "typing-extensions>=4.10.0" sympy networkx jinja2 filelock fsspec \
-    && pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu \
-    && pip install -r requirements.txt -i ${PIP_INDEX}
+    && pip install torch==2.14.1+cpu torchaudio==2.11.1+cpu --index-url https://download.pytorch.org/whl/cpu \
+    && pip install -r requirements.lock.txt -i ${PIP_INDEX}
 
 COPY app.py engine_funasr.py ./
 

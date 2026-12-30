@@ -61,16 +61,21 @@ public class UiPrefService {
             "v2n_ai_pause_video",
             // 2026-12-11：AI 回复生成中继续发送消息（queue/guide）
             "v2n_ai_stream_send_mode",
-            // 2026-12-13：AI 回复生成中是否显示输入区上方那行提示（默认开）
-            "v2n_ai_stream_hint",
             // 2026-12-15：打开 AI 助手是否自动聚焦输入框（电脑端默认开 / 手机端默认关，两端独立）
             "v2n_ai_focus_input_desktop",
             "v2n_ai_focus_input_mobile",
+            // 2026-12-18：AI 窗口展开/收起动效（默认开）；2026-12-30 手机端上次拖动高度改为本地 localStorage 比例（v2n_ai_mobile_sheet_ratio，不账号同步），v2n_ai_mobile_fullscreen 不再接收
+            "v2n_ai_panel_anim",
+            // 2026-12-20：AI 操作确认方式（默认 confirm 变更前确认）
+            // 2026-12-21：输入框入口移除（改为 AI 输入框「+」面板 → 权限），v2n_ai_perm_entry 不再同步
+            "v2n_ai_perm_mode",
             // 2026-12-11：进入工作台自动后台检查订阅动态（默认开）
             "v2n_auto_check_follow",
             "v2n_continue_default_open",
             "v2n_workbench_view",
-            "v2n_show_subscribed_tasks",
+            // 2026-12-26：工作台始终只显示普通任务，原 v2n_show_subscribed_tasks / v2n_show_collection_tasks 已移除；
+            // 保留「订阅页显示合集里的视频」（默认关）
+            "v2n_show_collection_in_follow",
             // 2026-12-09 补齐：这三项早已在前端 PERSIST 白名单里（uiPrefs store），但后端 ALLOWED 漏登记，
             // 导致「显示筛选器 / 生成时选择总结模板 / 卡片时间」三项在手机上设置后电脑端不生效（且写入被静默跳过）
             "v2n_show_filters",
@@ -80,13 +85,20 @@ public class UiPrefService {
             "v2n_card_time_mode_follow",
             // 2026-12-14：点击链接输入框是否自动粘贴剪贴板链接（工作台 + 订阅页统一，默认开）
             "v2n_auto_paste_link",
+            // 2026-12-24：点击任务卡片标题是否跳转原视频页面（工作台卡片视图，默认关）
+            "v2n_card_title_open_source",
+            // 2026-12-26：手机连接弹窗 Tailscale 远程手动地址（https URL；Docker 等自动检测不可用时手填）
+            "v2n_mobile_tailscale_url",
             // 2026-12-14：难度双开关合并的一次性迁移标记（内部键，不渲染设置行）
             "v2n_level_unified",
             // 2026-12-15：工作台顶栏「订阅」是否显示动态数量角标（默认开）
             "v2n_show_follow_badge",
+            "v2n_follow_auto_view",
             // 主题（2026-12-06）：由 theme store 单独持久化，key 是 v2n-theme（注意是连字符不是下划线），
             // 值为 system/light/dark，一并纳入同步
-            "v2n-theme"
+            "v2n-theme",
+            // 2026-12-29 #111：系统语言（界面语言）zh/en，默认 zh；非法值保存时归一 zh
+            "v2n_ui_lang"
     );
 
     /** 拉取该用户的全部界面偏好（键 → 值）；无记录返回空 Map */
@@ -98,6 +110,16 @@ public class UiPrefService {
             if (r.getPrefKey() != null) out.put(r.getPrefKey(), r.getPrefValue());
         }
         return out;
+    }
+
+    /** Tailscale 手动地址规范化：trim、去末尾斜杠、仅接受 https://；非法返回 null（前端不可信） */
+    private static String normalizeTailscaleUrl(String raw) {
+        String s = raw.trim();
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        if (s.length() <= 8 || s.length() > 255 || !s.regionMatches(true, 0, "https://", 0, 8)) return null;
+        String rest = s.substring(8);
+        if (rest.isBlank() || rest.chars().anyMatch(Character::isWhitespace)) return null;
+        return s;
     }
 
     /**
@@ -120,6 +142,16 @@ public class UiPrefService {
                         .eq(UserUiPref::getUserId, userId)
                         .eq(UserUiPref::getPrefKey, key));
             } else {
+                if ("v2n_mobile_tailscale_url".equals(key)) {
+                    val = normalizeTailscaleUrl(val);
+                    if (val == null) {
+                        log.debug("忽略非法 Tailscale 地址");
+                        continue;
+                    }
+                }
+                if ("v2n_ui_lang".equals(key)) {
+                    val = "en".equalsIgnoreCase(val.trim()) ? "en" : "zh";
+                }
                 // 长度兜底：pref_value 是 VARCHAR(255)，超长截断避免写库报错
                 if (val.length() > 255) val = val.substring(0, 255);
                 mapper.upsert(userId, key, val);

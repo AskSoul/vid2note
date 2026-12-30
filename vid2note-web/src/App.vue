@@ -1,15 +1,24 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { AiAssistant } from '@/components/ai'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import en from 'element-plus/es/locale/lang/en'
+import { AiAssistantShell } from '@/components/ai'
 import { useAuthStore } from '@/stores/auth'
 import { uiPrefs, syncUiPrefsFromServer } from '@/stores/uiPrefs'
+import { i18n, getLocale, applyHtmlLang, t } from '@/i18n'
 import { currentPipTaskId } from '@/composables/pipKeepalive'
 
 /** 全局 AI 助手（2026-11-16 一期）：开源单用户版对本地用户恒定可见，受设置开关控制 */
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+const elLocale = computed(() => (i18n.global.locale.value === 'en-US' ? en : zhCn))
+watch(() => i18n.global.locale.value, () => {
+  applyHtmlLang(getLocale())
+  const key = (route.meta.title as string) ?? 'ui.92fe60c4'
+  if (document.title.endsWith(' · Vid2Note')) document.title = `${t(key)} · Vid2Note`
+})
 
 // 界面偏好账号级同步（2026-12-06）：本地用户资料就绪后拉一次服务端设置并覆盖本地
 watch(
@@ -37,6 +46,9 @@ const onOrientationChange = () => {
 onMounted(() => window.addEventListener('orientationchange', onOrientationChange))
 onBeforeUnmount(() => window.removeEventListener('orientationchange', onOrientationChange))
 
+/* #98 设备配对访问壳异步加载（不占入口包体积） */
+const DeviceAuthShell = defineAsyncComponent(() => import('@/components/device/DeviceAuthShell.vue'))
+
 /* 画中画返回标签页自动回播放器（2026-12-05 用户需求）：
  * 用户在播放器开了小窗后切走标签页（去别的网页/应用），切回来时若小窗仍在播，直接落到该视频的
  * 播放器页——小窗是「边走边看」的形态，人回来就是要继续在页面里看/记笔记，停在别的页面还得手动找。
@@ -63,7 +75,11 @@ onBeforeUnmount(() => document.removeEventListener('visibilitychange', onPipRetu
 </script>
 
 <template>
-  <!-- #52（2026-12-04）：AI 助手受设置→常规「显示 AI 助手」开关控制 -->
-    <AiAssistant v-if="auth.user && uiPrefs.aiAssistant" />
-  <router-view />
+  <el-config-provider :locale="elLocale">
+    <DeviceAuthShell>
+      <!-- #52（2026-12-04）：AI 助手受设置→常规「显示 AI 助手」开关控制；同步悬浮球外壳 + 异步面板主体 -->
+      <AiAssistantShell v-if="auth.user && uiPrefs.aiAssistant" />
+      <router-view />
+    </DeviceAuthShell>
+  </el-config-provider>
 </template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { nextTick, onBeforeUnmount, onMounted, ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Close, CopyDocument, Star, StarFilled } from '@element-plus/icons-vue'
@@ -65,9 +66,9 @@ const jaMode = computed(() => props.lang === 'ja' && hasJapanese(props.word))
 /** 词典类型标签：日语展示「日汉词典/日汉互译」 */
 const dictLabel = computed(() => {
   const p = result.value?.provider
-  if (p === 'vocab') return '预生成词汇'
-  if (jaMode.value) return p === 'llm' ? '日汉词典' : '日汉互译'
-  return p === 'llm' ? '英汉词典' : '英汉互译'
+  if (p === 'vocab') return tr('player.f82c71cc')
+  if (jaMode.value) return p === 'llm' ? tr('player.c79fde06') : tr('player.a833d971')
+  return p === 'llm' ? tr('player.a41aebc1') : tr('player.913fbbe1')
 })
 
 /* ---------- 生词收藏（加入「当前收词本」） ---------- */
@@ -75,11 +76,11 @@ const favId = ref<number | null>(null)
 const favBusy = ref(false)
 
 const PROVIDER_LABEL: Record<string, string> = {
-  dict: '词典',
-  vocab: '视频词汇',
-  llm: 'AI 词典',
-  youdao: '有道翻译',
-  baidu: '百度翻译',
+  get dict() { return tr('player.3cd413c3') },
+  get vocab() { return tr('player.27281eb8') },
+  get llm() { return tr('player.b3304f4f') },
+  get youdao() { return tr('player.fb77cdbc') },
+  get baidu() { return tr('player.84839558') },
 }
 
 async function checkFaved() {
@@ -102,14 +103,14 @@ function buildResultText(): string {
   const r = result.value
   if (!r) return ''
   const lines: string[] = []
-  lines.push(r.lemma ? `${r.word}（原形 ${r.lemma}）` : r.word)
+  lines.push(r.lemma ? tr('player.9bb5f60c', [r.word, r.lemma]) : r.word)
   const phon: string[] = []
-  if (r.uk) phon.push(`${jaMode.value ? '读音' : '英'} /${r.uk}/`)
-  if (r.us) phon.push(`美 /${r.us}/`)
+  if (r.uk) phon.push(`${jaMode.value ? tr('player.f7d1e7e8') : tr('player.060e4eaf')} /${r.uk}/`)
+  if (r.us) phon.push(tr('player.c0776496', [r.us]))
   if (phon.length) lines.push(phon.join('　'))
   for (const s of r.senses) lines.push(s.pos ? `${s.pos} ${s.def}` : s.def)
-  for (const w of r.web) lines.push(`网络 ${w.def || w.key}${w.def && w.key ? `　${w.key}` : ''}`)
-  if (r.source) lines.push(`来源：${r.source}`)
+  for (const w of r.web) lines.push(tr('player.c3e1ac9a', [w.def || w.key, w.def && w.key ? `　${w.key}` : '']))
+  if (r.source) lines.push(tr('player.01ae2d46', [r.source]))
   return lines.join('\n')
 }
 
@@ -130,9 +131,9 @@ async function copyResult() {
       document.execCommand('copy')
       ta.remove()
     }
-    ElMessage.success('已复制查词结果')
+    ElMessage.success(tr('player.4c596291'))
   } catch {
-    ElMessage.error('复制失败')
+    ElMessage.error(tr('player.a9aab1f9'))
   }
 }
 
@@ -143,7 +144,7 @@ async function toggleFav() {
     if (favId.value != null) {
       await deleteWord(favId.value)
       favId.value = null
-      ElMessage.success('已从生词本移除')
+      ElMessage.success(tr('player.274a891e'))
     } else if (result.value) {
       const vo = await saveWord({
         word: result.value.word,
@@ -155,10 +156,10 @@ async function toggleFav() {
         source: result.value.source || PROVIDER_LABEL[result.value.provider],
       })
       favId.value = vo.id
-      ElMessage.success('已加入生词本')
+      ElMessage.success(tr('player.d61a9d13'))
     }
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('player.e63294c6'))
   } finally {
     favBusy.value = false
   }
@@ -198,7 +199,7 @@ async function fetchWord() {
       }, 8000)
     }
   } catch (e) {
-    if (w === props.word) error.value = e instanceof Error ? e.message : '查询失败'
+    if (w === props.word) error.value = e instanceof Error ? e.message : tr('player.55c97b12')
   } finally {
     if (w === props.word) {
       loading.value = false
@@ -365,12 +366,12 @@ watch(expanded, () => nextTick(clamp))
       <div class="wp-head-wrap">
         <div class="wp-head-clip">
           <div class="wp-head" @pointerdown="startDrag">
-            <span class="wp-brand">{{ result ? PROVIDER_LABEL[result.provider] : '查词' }}</span>
+            <span class="wp-brand">{{ result ? PROVIDER_LABEL[result.provider] : $t('player.1671bf9e') }}</span>
             <span class="wp-dict">{{ dictLabel }}</span>
             <span style="flex: 1" />
             <button
               class="wp-icon"
-              title="复制查词结果"
+              :title="$t('player.03fdc05e')"
               :disabled="!result"
               @pointerdown.stop
               @click.stop="copyResult"
@@ -380,7 +381,7 @@ watch(expanded, () => nextTick(clamp))
             <button
               class="wp-icon"
               :class="{ pinned }"
-              :title="pinned ? '取消固定（恢复点外部/移出关闭）' : '固定悬浮窗（点外部不关闭，点其他单词原位换词）'"
+              :title="pinned ? $t('player.246aded5') : $t('player.da19c836')"
               @pointerdown.stop
               @click.stop="togglePin"
             >
@@ -388,7 +389,7 @@ watch(expanded, () => nextTick(clamp))
                 <path d="M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z" />
               </svg>
             </button>
-            <button class="wp-icon" title="关闭" @pointerdown.stop @click.stop="emit('close')">
+            <button class="wp-icon" :title="$t('player.88664e28')" @pointerdown.stop @click.stop="emit('close')">
               <el-icon :size="15"><Close /></el-icon>
             </button>
           </div>
@@ -398,7 +399,7 @@ watch(expanded, () => nextTick(clamp))
       <div class="wp-card">
         <div v-if="loading" class="wp-body wp-loading">
           <div class="wp-word">{{ word }}</div>
-          <div class="wp-skeleton">查询中…</div>
+          <div class="wp-skeleton">{{ $t('player.4fdb79a8') }}</div>
         </div>
 
         <div v-else-if="error" class="wp-body">
@@ -409,28 +410,28 @@ watch(expanded, () => nextTick(clamp))
         <div v-else-if="result" class="wp-body">
           <div class="wp-word">
             {{ result.word }}
-            <span v-if="result.lemma" class="wp-lemma">（原形 {{ result.lemma }}）</span>
+            <span v-if="result.lemma" class="wp-lemma">{{ $t('player.406bc23b') }} {{ result.lemma }}{{ $t('common.punct.rparen') }}</span>
           </div>
           <!-- 发音行：英语按「英/美 + 音标 + 发音」整组换行；日语只显示假名读音（无 dictvoice 音源）；
                ⭐ 生词收藏在读音之后 -->
           <div class="wp-phon">
             <template v-if="jaMode">
               <span v-if="result.uk" class="wp-phon-item wp-phon-read">
-                <span class="wp-phon-tag">读音</span>{{ result.uk }}
+                <span class="wp-phon-tag">{{ $t('player.f7d1e7e8') }}</span>{{ result.uk }}
               </span>
             </template>
             <template v-else>
-              <button v-if="result.uk" class="wp-phon-item" title="播放英式发音" @click.stop="playVoice(1)">
-                <span class="wp-phon-tag">英</span>/{{ result.uk }}/<span class="wp-horn">🔊</span>
+              <button v-if="result.uk" class="wp-phon-item" :title="$t('player.f0307458')" @click.stop="playVoice(1)">
+                <span class="wp-phon-tag">{{ $t('player.060e4eaf') }}</span>/{{ result.uk }}/<span class="wp-horn">🔊</span>
               </button>
-              <button v-if="result.us" class="wp-phon-item" title="播放美式发音" @click.stop="playVoice(2)">
-                <span class="wp-phon-tag">美</span>/{{ result.us }}/<span class="wp-horn">🔊</span>
+              <button v-if="result.us" class="wp-phon-item" :title="$t('player.7a7ac5d5')" @click.stop="playVoice(2)">
+                <span class="wp-phon-tag">{{ $t('player.12e51148') }}</span>/{{ result.us }}/<span class="wp-horn">🔊</span>
               </button>
             </template>
             <button
               class="wp-icon wp-fav"
               :class="{ faved: favId != null }"
-              :title="favId != null ? '从生词本移除' : '加入生词本'"
+              :title="favId != null ? $t('player.dd93173e') : $t('player.a479f392')"
               :disabled="favBusy"
               @pointerdown.stop
               @click.stop="toggleFav"
@@ -446,7 +447,7 @@ watch(expanded, () => nextTick(clamp))
 
           <template v-if="result.web.length">
             <div v-for="(w, i) in expanded ? result.web : result.web.slice(0, 1)" :key="'w' + i" class="wp-web">
-              <span class="wp-web-tag">网络</span>{{ w.def || w.key }}<template v-if="w.def && w.key">　{{ w.key }}</template>
+              <span class="wp-web-tag">{{ $t('player.076282d6') }}</span>{{ w.def || w.key }}<template v-if="w.def && w.key">　{{ w.key }}</template>
             </div>
           </template>
 
@@ -468,11 +469,11 @@ watch(expanded, () => nextTick(clamp))
             class="wp-more"
             @click.stop="expanded = !expanded"
           >
-            {{ expanded ? '收起 ▴' : '更多释义 ▸' }}
+            {{ expanded ? $t('player.8e1526f0') : $t('player.02e9692b') }}
           </button>
 
           <!-- 释义来源（右下角）：词典名 / 模型名 -->
-          <div v-if="result.source" class="wp-src">来源：{{ result.source }}</div>
+          <div v-if="result.source" class="wp-src">{{ $t('player.b391106e') }}{{ result.source }}</div>
         </div>
       </div>
     </div>

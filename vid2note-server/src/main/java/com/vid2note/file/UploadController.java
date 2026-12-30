@@ -53,7 +53,7 @@ public class UploadController {
             try {
                 tplId = Long.parseLong(templateId.trim());
             } catch (NumberFormatException ignored) {
-                // 非法值按默认模板处理
+                // 非法值按标准总结处理
             }
         }
         Long groupId = null;

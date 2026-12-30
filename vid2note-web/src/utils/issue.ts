@@ -1,3 +1,4 @@
+import { t as tr } from '@/i18n'
 /**
  * 期号解析与分组（2026-12-05 #10）：后台「已上架清单」与买家素材库共用同一口径。
  * 期号 = 前缀 + '-' + 流水号（如 P1-001），取最后一个 '-' 后全数字为序号；不匹配=null。
@@ -35,7 +36,7 @@ export function groupByIssue<T extends { issueNo: string | null }>(items: T[]): 
   })
   return keys.map((prefix) => ({
     id: prefix || '__none__',
-    label: prefix || '未编号',
+    label: prefix || tr('ui.79d88c96'),
     items: groups.get(prefix)!.slice().sort((a, b) => {
       const na = splitIssue(a.issueNo)?.num ?? Number.MAX_SAFE_INTEGER
       const nb = splitIssue(b.issueNo)?.num ?? Number.MAX_SAFE_INTEGER

@@ -1,5 +1,6 @@
 package com.vid2note.stream;
 
+import com.vid2note.common.util.CacheGuard;
 import com.vid2note.common.util.Platforms;
 import com.vid2note.pipeline.BilibiliClient;
 import com.vid2note.pipeline.DouyinClient;
@@ -113,6 +114,7 @@ public class StreamResolveService {
             return entry.info();
         }
         DouyinClient.DouyinInfo info = douyinClient.resolve(task.getSourceUrl());
+        CacheGuard.clearIfOver(douyinCache, 2000);
         douyinCache.put(task.getId(), new DouyinEntry(info, System.currentTimeMillis() + CACHE_TTL_MS));
         log.info("已解析抖音播放流: taskId={}, 档位数={}", task.getId(), info.variants().size());
         return info;

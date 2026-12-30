@@ -65,7 +65,7 @@ public class FollowCoverController {
             String host = uri.getHost();
             if (host == null) return false;
             return ALLOWED_HOSTS.contains(host.toLowerCase(Locale.ROOT));
-        } catch (Exception e) {
+        } catch (Exception e) { /* Host 解析失败视为非白名单 */
             return false;
         }
     }

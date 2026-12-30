@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -51,13 +52,17 @@ public class AiMemoryService {
     private final AiMemoryMapper memoryMapper;
     private final AiConversationMapper convMapper;
     private final AiMessageMapper msgMapper;
+    /** 2026-12-18：会话列表补 note:<taskId> 对应的视频标题（历史会话显示视频标题而非「笔记 #id」） */
+    private final com.vid2note.task.VideoTaskMapper taskMapper;
 
     private final com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
 
-    public AiMemoryService(AiMemoryMapper memoryMapper, AiConversationMapper convMapper, AiMessageMapper msgMapper) {
+    public AiMemoryService(AiMemoryMapper memoryMapper, AiConversationMapper convMapper, AiMessageMapper msgMapper,
+                           com.vid2note.task.VideoTaskMapper taskMapper) {
         this.memoryMapper = memoryMapper;
         this.convMapper = convMapper;
         this.msgMapper = msgMapper;
+        this.taskMapper = taskMapper;
     }
 
     // ================= L2：读写 =================
@@ -234,6 +239,40 @@ public class AiMemoryService {
         return sb.toString();
     }
 
+    /** 2026-12-18：称呼类记忆识别（称呼/称谓/叫我/喊我/称为/昵称/名字叫/名字是/call me/my name…） */
+    private static boolean isAddressMemory(AiMemory m) {
+        String s = ((m.getTitle() == null ? "" : m.getTitle()) + " "
+                + (m.getContent() == null ? "" : m.getContent())).toLowerCase(Locale.ROOT);
+        return s.contains("称呼") || s.contains("称谓") || s.contains("叫我") || s.contains("喊我")
+                || s.contains("称我") || s.contains("称为") || s.contains("昵称")
+                || s.contains("我的名字") || s.contains("名字叫") || s.contains("名字是")
+                || s.contains("call me") || s.contains("address me") || s.contains("my name");
+    }
+
+    /** 记忆新近度：优先 updatedAt（编辑/合并更新会刷新），否则 createdAt；都空为 null */
+    private static LocalDateTime memoryRecency(AiMemory m) {
+        if (m == null) {
+            return null;
+        }
+        return m.getUpdatedAt() != null ? m.getUpdatedAt() : m.getCreatedAt();
+    }
+
+    /**
+     * 最新一条「称呼/称谓」类长期记忆（按 updatedAt/createdAt 最新、再按 id 最大；跨 scope）。
+     * AI 助手称呼用户时：默认用设置里的用户名，存在本记忆时以这条最新记忆为准。
+     */
+    public AiMemory latestAddressMemory(long userId) {
+        List<AiMemory> all = memoryMapper.selectList(new LambdaQueryWrapper<AiMemory>()
+                .eq(AiMemory::getUserId, userId)
+                .isNull(AiMemory::getDeletedAt));
+        return all.stream()
+                .filter(AiMemoryService::isAddressMemory)
+                .max(Comparator.comparing(AiMemoryService::memoryRecency,
+                                Comparator.nullsFirst(Comparator.naturalOrder()))
+                        .thenComparing(m -> m.getId() == null ? 0L : m.getId()))
+                .orElse(null);
+    }
+
     // ================= L2：哨兵协议 =================
 
     /** 哨兵解析结果：剥离后的正文 + 待落库记忆 */
@@ -306,19 +345,23 @@ public class AiMemoryService {
             在回答正文之外单独输出一段:\
             [[MEMO scope=global title=简短标题]]要记住的内容（不超过300字）[[/MEMO]]。\
             scope 取值：global=账号级偏好（如「回答控制在3行内」）；task:<当前视频id>=仅本视频有效；\
-            page:<页面名>=仅该页面有效。普通对话不要输出该标记。""";
+            page:<页面名>=仅该页面有效。普通对话不要输出该标记。\
+            用户要求改变称呼/称谓（如「以后叫我老王」「记住我的称谓是…」）时：用 scope=global 记住（title 建议写「称呼」），\
+            并在本次回复中立即按新称呼称呼用户。""";
 
     // ================= L1：会话存档 =================
 
     /** #83（2026-12-11）：`/home` 与 `/workbench` 是同一个页面，早期版本留下的两种 key 统一归一到
-     *  `/workbench`（存量 `/home` 会话由 SchemaMigration 启动时合并）。 */
-    private static String canonicalPageKey(String pageKey) {
+     *  `/workbench`（存量 `/home` 会话由 SchemaMigration 启动时合并）。
+     *  2026-12-22：同一任务多条会话用 `任务键#t-xxx` 作为线程键（默认会话=任务键本身），`/home#...` 同样归一。 */
+    public static String canonicalPageKey(String pageKey) {
         String k = pageKey == null || pageKey.isBlank() ? "default" : pageKey.trim();
         if ("/home".equals(k)) return "/workbench";
+        if (k.startsWith("/home#")) return "/workbench" + k.substring(5);
         return clamp(k, 128);
     }
 
-    /** 取或建会话（page_key 唯一） */
+    /** 取或建会话（page_key 唯一；page_key 现为线程键：任务键 或 任务键#t-xxx） */
     @Transactional
     public AiConversation ensureConversation(long userId, String pageKey, String firstUserText) {
         String key = canonicalPageKey(pageKey);
@@ -341,6 +384,12 @@ public class AiMemoryService {
                     throw e;
                 }
             }
+        } else if ((c.getTitle() == null || c.getTitle().isBlank())
+                && firstUserText != null && !firstUserText.isBlank()) {
+            // 2026-12-22：清空后的会话（墓碑 title=null）再次写入时补回标题，否则新对话在历史列表里不可见
+            c.setTitle(clamp(firstUserText.trim(), 60));
+            c.setUpdatedAt(LocalDateTime.now());
+            convMapper.updateById(c);
         }
         return c;
     }
@@ -450,7 +499,13 @@ public class AiMemoryService {
         c.setClearedSeq(seq);
         c.setTitle(null);
         c.setUpdatedAt(LocalDateTime.now());
-        convMapper.updateById(c);
+        // 2026-12-22：MyBatis-Plus 默认 updateById 忽略 null 字段 → title 清空必须用 UpdateWrapper.set 显式写 NULL，
+        // 否则清空后的会话标题残留，历史列表（过滤空标题）仍显示旧会话且再次写入时标题不更新
+        convMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper<AiConversation>()
+                .eq(AiConversation::getId, c.getId())
+                .set(AiConversation::getClearedSeq, seq)
+                .set(AiConversation::getTitle, null)
+                .set(AiConversation::getUpdatedAt, c.getUpdatedAt()));
     }
 
     // ================= 内部工具 =================
@@ -557,13 +612,69 @@ public class AiMemoryService {
                 m.getCreatedAt() == null ? null : m.getCreatedAt().toString());
     }
 
-    /** 会话列表 VO */
-    public record ConversationVO(Long id, String pageKey, String title, String updatedAt) {
+    /** 会话列表 VO：sourceTitle=note:<taskId> 对应视频标题（2026-12-18，null=非笔记页或任务已删） */
+    public record ConversationVO(Long id, String pageKey, String title, String updatedAt, String sourceTitle) {
+    }
+
+    /** 会话列表 VO：note:<taskId> 批量补本人视频标题（不跨用户；任务已删/标题空则 null，前端回退「笔记 #id」） */
+    public List<ConversationVO> conversationVOs(long userId) {
+        List<AiConversation> rows = conversations(userId);
+        Set<Long> noteIds = new LinkedHashSet<>();
+        for (AiConversation c : rows) {
+            Long tid = noteTaskId(c.getPageKey());
+            if (tid != null) {
+                noteIds.add(tid);
+            }
+        }
+        Map<Long, String> titleMap = new LinkedHashMap<>();
+        if (!noteIds.isEmpty()) {
+            try {
+                List<com.vid2note.task.VideoTask> tasks = taskMapper.selectList(
+                        new LambdaQueryWrapper<com.vid2note.task.VideoTask>()
+                                .eq(com.vid2note.task.VideoTask::getUserId, userId)
+                                .in(com.vid2note.task.VideoTask::getId, noteIds));
+                for (com.vid2note.task.VideoTask t : tasks) {
+                    if (t != null && t.getId() != null) {
+                        titleMap.put(t.getId(), t.getTitle());
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("会话列表补视频标题失败（回退笔记 #id）: {}", e.getMessage());
+            }
+        }
+        List<ConversationVO> out = new ArrayList<>(rows.size());
+        for (AiConversation c : rows) {
+            Long tid = noteTaskId(c.getPageKey());
+            String sourceTitle = tid == null ? null : titleMap.get(tid);
+            if (sourceTitle != null && sourceTitle.isBlank()) {
+                sourceTitle = null;
+            }
+            out.add(new ConversationVO(c.getId(), c.getPageKey(), c.getTitle(),
+                    c.getUpdatedAt() == null ? null : c.getUpdatedAt().toString(), sourceTitle));
+        }
+        return out;
+    }
+
+    /** 解析 pageKey=note:<taskId> 中的数字 id（线程键 `note:<taskId>#t-xxx` 取 # 前部分）；其它页面/null 返回 null */
+    private static Long noteTaskId(String pageKey) {
+        if (pageKey == null || !pageKey.startsWith("note:")) {
+            return null;
+        }
+        String rest = pageKey.substring(5);
+        int hash = rest.indexOf('#');
+        if (hash >= 0) {
+            rest = rest.substring(0, hash);
+        }
+        try {
+            return Long.parseLong(rest.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     public static ConversationVO toVO(AiConversation c) {
         return new ConversationVO(c.getId(), c.getPageKey(), c.getTitle(),
-                c.getUpdatedAt() == null ? null : c.getUpdatedAt().toString());
+                c.getUpdatedAt() == null ? null : c.getUpdatedAt().toString(), null);
     }
 
     /** 消息 VO（图片 URL 反序列化为数组；clientMsgId 供前端跨设备合并去重） */

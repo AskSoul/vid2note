@@ -1,9 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'; import { t as tr } from '@/i18n'
 import type { Cue } from '@/api/types'
 import { getSubtitleI18n, translateSubtitle, type SubtitleI18nVO } from '@/api/learn'
 import { dlPrefs } from '@/stores/dlPrefs'
-import { useAuthStore } from '@/stores/auth'
 import { subPrefs } from '@/stores/subPrefs'
 import { renderMd } from '@/utils/markdown'
 import { hasMultipleSpeakers, speakerColor, speakerLabel } from '@/utils/speaker'
@@ -33,7 +32,6 @@ const props = defineProps<{
   notes: Map<number, string>
 }>()
 const model = defineModel<boolean>({ default: false })
-const auth = useAuthStore()
 
 /** 封面地址：平台封面是跨域 CDN 图（无 CORS 头），html2canvas 栅格化会静默丢弃
  *  → http(s) 封面统一走后端代理转同源；相对地址（本地文件）原样使用 */
@@ -45,10 +43,7 @@ const coverSrc = computed(() => {
 
 /* A4 @96dpi */
 const PAGE_W = 794
-const PAGE_H = 1123
-const PAD_X = 48
 const PAD_Y = 48
-const CONTENT_W = PAGE_W - PAD_X * 2
 
 /* 样式初值取自下载偏好（三处入口共享），落定后写回 */
 const mainSize = ref(dlPrefs.pdfMainSize)
@@ -108,7 +103,7 @@ const secCues = computed<Cue[] | null>(() => {
 const secTranslating = computed(() =>
   secLang.value === 'zh' ? !!i18n.value?.translatingZh : secLang.value === 'en' ? !!i18n.value?.translatingEn : false,
 )
-const secLangLabel = computed(() => (secLang.value === 'zh' ? '中文' : '英文'))
+const secLangLabel = computed(() => (secLang.value === 'zh' ? tr('player.75b68401') : tr('player.9cf91d55')))
 
 async function refreshI18n() {
   if (!props.taskId) return
@@ -172,8 +167,8 @@ onBeforeUnmount(() => {
 const bilingualTip = computed(() => {
   if (!bilingual.value) return ''
   if (secCues.value) return '' // 就绪后不提示（用户反馈常显提示多余），行直接进预览
-  if (secTranslating.value) return `副字幕（${secLangLabel.value}）译文生成中，完成后自动加入预览…`
-  if (i18n.value?.error) return `译文生成失败：${i18n.value.error}`
+  if (secTranslating.value) return tr('player.afa34fff', [secLangLabel.value])
+  if (i18n.value?.error) return tr('player.4b46c7a6', [i18n.value.error])
   return ''
 })
 
@@ -438,7 +433,7 @@ defineExpose({ buildPdfPayload })
   <el-dialog
     :persistent="false"
     v-model="model"
-    title="导出 PDF"
+    :title="$t('player.c35e4718')"
     width="860px"
     :append-to-body="true"
     top="4vh"
@@ -447,45 +442,45 @@ defineExpose({ buildPdfPayload })
     <div class="ep-layout">
       <div class="ep-settings">
         <div class="ep-group">
-          <div class="ep-group-title">样式</div>
+          <div class="ep-group-title">{{ $t('player.b8c5beac') }}</div>
           <label class="ep-row">
-            <span>主字幕字号</span>
+            <span>{{ $t('player.1d2332f4') }}</span>
             <el-slider v-model="mainSizeDraft" :min="10" :max="22" :step="1" style="flex: 1" />
             <b class="ep-val">{{ mainSizeDraft }}px</b>
           </label>
           <label class="ep-row">
-            <span>次字幕字号</span>
+            <span>{{ $t('player.d65ba2b5') }}</span>
             <el-slider v-model="subSizeDraft" :min="9" :max="18" :step="1" style="flex: 1" />
             <b class="ep-val">{{ subSizeDraft }}px</b>
           </label>
           <label class="ep-row">
-            <span>台词间距</span>
+            <span>{{ $t('player.ff7312bb') }}</span>
             <el-slider v-model="lineGapDraft" :min="4" :max="24" :step="1" style="flex: 1" />
             <b class="ep-val">{{ lineGapDraft }}px</b>
           </label>
           <div class="ep-row ep-checks">
-            <el-checkbox v-model="showNo">台词序号</el-checkbox>
-            <el-checkbox v-model="showTime">时间戳</el-checkbox>
-            <el-checkbox v-model="showNotes">笔记</el-checkbox>
-            <el-checkbox v-model="bilingual">双语字幕</el-checkbox>
-            <el-checkbox v-model="showSpk" class="span2">说话人提示</el-checkbox>
+            <el-checkbox v-model="showNo">{{ $t('player.5b521576') }}</el-checkbox>
+            <el-checkbox v-model="showTime">{{ $t('player.a9b05e98') }}</el-checkbox>
+            <el-checkbox v-model="showNotes">{{ $t('player.46a6afac') }}</el-checkbox>
+            <el-checkbox v-model="bilingual">{{ $t('player.9b6d4e9a') }}</el-checkbox>
+            <el-checkbox v-model="showSpk" class="span2">{{ $t('player.3f80f1d8') }}</el-checkbox>
           </div>
           <div v-if="bilingualTip" class="ep-bi-tip">{{ bilingualTip }}</div>
         </div>
         <div class="ep-group">
-          <div class="ep-group-title">导出字幕范围</div>
-          <label class="ep-row ep-check"><el-checkbox v-model="rangeAll">全部</el-checkbox></label>
+          <div class="ep-group-title">{{ $t('player.09b0a3f8') }}</div>
+          <label class="ep-row ep-check"><el-checkbox v-model="rangeAll">{{ $t('player.e772cf60') }}</el-checkbox></label>
           <label class="ep-row ep-check">
-            <el-checkbox v-model="rangeFav">已收藏（{{ favs.size }} 句）</el-checkbox>
+            <el-checkbox v-model="rangeFav">{{ $t('player.4a221e13') }}{{ favs.size }} {{ $t('player.5d137737') }}</el-checkbox>
           </label>
           <label class="ep-row ep-check">
-            <el-checkbox v-model="rangeNoted">已做笔记（{{ notes.size }} 句）</el-checkbox>
+            <el-checkbox v-model="rangeNoted">{{ $t('player.b0608a0d') }}{{ notes.size }} {{ $t('player.5d137737') }}</el-checkbox>
           </label>
         </div>
-        <el-button type="primary" style="width: 100%" @click="doExport">导出 / 打印（另存为 PDF）</el-button>
+        <el-button type="primary" style="width: 100%" @click="doExport">{{ $t('player.5b91f59b') }}</el-button>
       </div>
       <div class="ep-preview-wrap">
-        <div class="ep-preview-label">导出预览 · {{ exported.length }} 句 · {{ pages.length }} 页 A4</div>
+        <div class="ep-preview-label">{{ $t('player.aac860f0') }} {{ exported.length }} {{ $t('player.b459a3e9') }} {{ pages.length }} {{ $t('player.9d511423') }}</div>
         <div ref="pagesWrap" class="ep-pages-wrap">
           <div id="pdf-print-area" class="ep-pages-zoom" :style="{ zoom }">
             <div v-for="(pg, pi) in pages" :key="pi" class="a4-page">
@@ -494,11 +489,11 @@ defineExpose({ buildPdfPayload })
                   v-if="coverUrl"
                   :src="coverSrc"
                   referrerpolicy="no-referrer"
-                  alt="封面"
+                  :alt="$t('player.f8a63a41')"
                   @error="(e: Event) => ((e.target as HTMLImageElement).style.display = 'none')"
                 />
                 <h1>{{ title }}</h1>
-                <div v-if="sourceUrl" class="ep-source">视频来源：{{ sourceUrl }}</div>
+                <div v-if="sourceUrl" class="ep-source">{{ $t('player.feb258a4') }}{{ sourceUrl }}</div>
               </div>
               <template v-for="(it, ii) in pg.items" :key="ii">
                 <div v-if="it.kind === 'sent'" class="ep-line" :style="it.end ? { marginBottom: lineGap + 'px' } : undefined">
@@ -528,7 +523,7 @@ defineExpose({ buildPdfPayload })
                 />
               </template>
             </div>
-            <div v-if="!pages.length" class="ep-empty">该范围内没有字幕</div>
+            <div v-if="!pages.length" class="ep-empty">{{ $t('player.728e2fef') }}</div>
           </div>
         </div>
       </div>
@@ -539,7 +534,7 @@ defineExpose({ buildPdfPayload })
       <div class="ep-cover">
         <img v-if="coverUrl" :src="coverSrc" referrerpolicy="no-referrer" alt="" />
         <h1>{{ title }}</h1>
-        <div v-if="sourceUrl" class="ep-source">视频来源：{{ sourceUrl }}</div>
+        <div v-if="sourceUrl" class="ep-source">{{ $t('player.feb258a4') }}{{ sourceUrl }}</div>
       </div>
       <template v-for="(it, ii) in items" :key="'m' + ii">
         <div v-if="it.kind === 'sent'" class="ep-line" :style="it.end ? { marginBottom: lineGap + 'px' } : undefined">

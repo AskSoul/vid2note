@@ -1,0 +1,213 @@
+/* 随记/总结 Markdown 编辑器内部（CodeMirror 生成 DOM）样式；
+   所有选择器以 body 开头限定 .md-editor/.cm-* 作用域，避免新增 scoped :deep 穿透。 */
+
+body .md-editor .cm-editor {
+  height: 100%;
+  flex: 1;
+  min-height: 0;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+}
+body .md-editor .cm-scroller {
+  font-family: inherit;
+  line-height: inherit;
+  overflow: auto;
+  min-height: 0;
+}
+body .md-editor.tools-open .cm-content {
+  padding-top: 58px;
+}
+
+/* ---------- 实时预览：尽量与阅读模式排版一致 ---------- */
+body .md-editor.is-live .cm-line.cm-live-heading {
+  color: var(--v2n-heading, #1a2233);
+  font-weight: 700;
+  line-height: 1.55;
+  padding-top: 10px;
+  padding-bottom: 6px;
+}
+body .md-editor.is-live .cm-line.cm-live-h1,
+body .md-editor.is-live .cm-line.cm-live-h2,
+body .md-editor.is-live .cm-line.cm-live-h3 {
+  border-bottom: 1px solid var(--v2n-border, #d9dee8);
+}
+body .md-editor.is-live .cm-line.cm-live-h1 {
+  font-size: 18px;
+}
+body .md-editor.is-live .cm-line.cm-live-h2 {
+  color: var(--v2n-accent, #3b82f6);
+  font-size: 16px;
+}
+body .md-editor.is-live .cm-line.cm-live-h3 {
+  font-size: 15px;
+}
+body .md-editor.is-live .cm-line.cm-live-h4 {
+  font-size: 14.5px;
+  font-weight: 600;
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+body .md-editor.is-live .cm-line.cm-live-h5 {
+  font-size: 14px;
+  font-weight: 600;
+  padding-top: 6px;
+  padding-bottom: 2px;
+}
+body .md-editor.is-live .cm-line.cm-live-h6 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--v2n-text-dim, #6b7386);
+  padding-top: 4px;
+  padding-bottom: 2px;
+}
+body .md-editor.is-live .cm-live-strong {
+  font-weight: 700;
+}
+body .md-editor.is-live .cm-live-em {
+  font-style: italic;
+}
+body .md-editor.is-live .cm-live-strike {
+  text-decoration: line-through;
+}
+body .md-editor.is-live .cm-live-code {
+  background: var(--v2n-panel-2, #eef1f7);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+body .md-editor.is-live .cm-live-link {
+  color: var(--v2n-accent, #3a6ff0);
+  text-decoration: underline;
+}
+body .md-editor.is-live .cm-line.cm-live-quote {
+  border-left: 3px solid var(--v2n-accent, #3a6ff0);
+  background: var(--v2n-panel-2, #eef1f7);
+  color: var(--v2n-text-dim, #6b7386);
+  padding: 2px 12px;
+}
+body .md-editor.is-live .cm-line.cm-live-li {
+  padding-left: 8px;
+}
+body .md-editor.is-live .cm-line.cm-live-task-item {
+  padding-left: 4px;
+}
+body .md-editor.is-live .cm-live-list-marker {
+  display: inline-block;
+  min-width: 16px;
+  color: var(--v2n-text, #2c3345);
+}
+body .md-editor.is-live .cm-live-task {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 6px;
+  vertical-align: middle;
+}
+body .md-editor.is-live .cm-live-task-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  vertical-align: -2px;
+  accent-color: var(--v2n-accent, #3a6ff0);
+  cursor: pointer;
+}
+body .md-editor.is-live .cm-line.cm-live-codeblock {
+  background: var(--v2n-panel-2, #eef1f7);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+body .md-editor.is-live .cm-line.cm-live-code-fence {
+  color: var(--v2n-text-dim, #6b7386);
+}
+body .md-editor.is-live .cm-line.cm-live-table {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+}
+body .md-editor.is-live .cm-live-pre {
+  margin: 8px 0;
+  padding: 8px 12px;
+  background: var(--v2n-panel-2, #eef1f7);
+  border-radius: 6px;
+  overflow-x: hidden;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.92em;
+  line-height: 1.6;
+  cursor: text;
+}
+body .md-editor.is-live .cm-live-table-widget {
+  margin: 8px 0;
+  max-width: 100%;
+  overflow-x: auto;
+  cursor: text;
+}
+body .md-editor.is-live .cm-live-image {
+  display: inline-block;
+  max-width: 100%;
+  height: auto;
+  vertical-align: middle;
+  border-radius: 4px;
+}
+body .md-editor.is-live .cm-live-hr {
+  display: inline-block;
+  width: 100%;
+  border-top: 1px solid var(--v2n-border, #d9dee8);
+  vertical-align: middle;
+}
+
+/* 标题折叠按钮：默认隐藏，桌面悬停标题/键盘聚焦/手机点击标题行（activeLine）时显示 */
+body .md-editor.is-live .cm-live-fold {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0 0 0 -18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--v2n-text-dim, #6b7386);
+  vertical-align: middle;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+body .md-editor.is-live .cm-live-fold::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 6px solid currentColor;
+  transition: transform 0.15s ease;
+}
+body .md-editor.is-live .cm-live-fold.is-collapsed::before {
+  transform: rotate(-90deg);
+}
+body .md-editor.is-live .cm-live-fold:hover {
+  color: var(--v2n-accent, #3a6ff0);
+  background: var(--v2n-panel-2, #eef1f7);
+}
+body .cm-line.cm-live-heading:hover .cm-live-fold,
+body .cm-live-fold:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (hover: none), (pointer: coarse), (max-width: 768px) {
+  body .cm-line.cm-live-heading.cm-activeLine .cm-live-fold {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* 视频笔记页：随手笔记跟随整页滚动（编辑器/预览不内部滚动，自动增高） */
+body .quick-note.is-page-flow .md-editor { height: auto; flex: none; min-height: 180px; }
+body .quick-note.is-page-flow .md-editor-host { flex: none; min-height: 180px; overflow: visible; }
+body .quick-note.is-page-flow .cm-editor { height: auto; min-height: 0; flex: none; }
+body .quick-note.is-page-flow .cm-scroller { overflow: visible; height: auto; }

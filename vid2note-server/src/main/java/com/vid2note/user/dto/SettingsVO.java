@@ -17,8 +17,10 @@ public record SettingsVO(
         String dictProvider,
         boolean hasYoudao,
         boolean hasBaidu,
-        // 学习模式设置（2026-10-12）：母语 / 单句复读遍数 / 后台暂停 / 查词自动发音
+        // 学习模式设置（2026-10-12）：第一语言 / 第二语言 / 单句复读遍数 / 后台暂停 / 查词自动发音
         String learnNativeLang,
+        // 第二语言（2026-12-28 #105）：仅用于总结/导图翻译目标语言，默认 en
+        String learnSecondLang,
         Integer learnRepeatCount,
         Double learnRepeatPauseSec,
         boolean learnPauseHidden,
@@ -35,6 +37,12 @@ public record SettingsVO(
         boolean bilingualSubAuto,
         // 总结定位时间戳格式（2026-10-16）：point=单点 [12:34]（默认），range=时间段 [12:34-13:20]
         String summaryTsMode,
+        // 总结方式（2026-12-28）：full=全文单次（默认），chunked=分段摘要
+        String summaryMode,
+        // 总结/导图默认语言（2026-12-28 #105）：false(默认)=第一语言，true=视频语言
+        boolean summaryVideoLanguageDefault,
+        // 翻译同步（2026-12-29 #105）：原文与译文同时修改时自动按最后修改侧同步（默认 false=弹窗选择）
+        boolean translationAutoSync,
         // 重新生成文稿时清空该视频的句子收藏/笔记（2026-10-25）：true=清空（默认），false=保留（按时间重映射）
         boolean regenClearLearn,
         // 清空前弹确认提示（2026-10-25）：true=有收藏/笔记时提示（默认），false=直接清空
@@ -54,5 +62,9 @@ public record SettingsVO(
         // AI 助手人设（#65 L3 2026-12-04）：空/NULL=默认口径，只作用于 AI 助手对话
         String aiPersona,
         // 关注回填条数（#47）：NULL/0=默认 10
-        Integer followBackfill) {
+        Integer followBackfill,
+        // AI 助手名称（2026-12-18）：默认 Vino
+        String aiName,
+        // 空会话推荐问题（2026-12-18）：默认单条；清空为空数组
+        java.util.List<String> aiSuggestions) {
 }

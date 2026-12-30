@@ -1,27 +1,30 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'; import { t as tr } from '@/i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  Back, Notebook, Search, Collection, Folder, FolderAdd, ArrowDown, FolderOpened, FolderRemove,
+  Back, Notebook, Search, CollectionTag, Folder, FolderAdd, ArrowDown, FolderOpened, FolderRemove, PriceTag,
   EditPen, Delete, Position, Operation, Check,
 } from '@element-plus/icons-vue'
 import { listNoteSummaries, type NoteSummaryVO } from '@/api/learn'
 import { compareIssueNo } from '@/utils/issueSort'
+import { coverSrcFor } from '@/utils/mediaUrl'
 import {
-  listGroups, createGroup, renameGroup, deleteGroup, moveGroup, setTaskGroup,
+  listGroups, createGroup, renameGroup, deleteGroup, moveGroup,
   listCategories, createCategory, renameCategory, deleteCategory, setTaskCategory, deleteTask,
-  listTasks, moveBoardCard,
+  listTasks,
 } from '@/api/tasks'
 import type { CategoryVO, GroupVO, TaskVO } from '@/api/types'
 import { uiPrefs } from '@/stores/uiPrefs'
-import { isNarrow, isTouch } from '@/composables/useDevice'
+import { isNarrow } from '@/composables/useDevice'
+import { useTaskDrag } from '@/composables/useTaskDrag'
+import { useTaskSelection } from '@/composables/useTaskSelection'
+import type { CardItem } from '@/composables/workbenchTypes'
 import { fuzzyScore } from '@/utils/fuzzy'
 import { backLabelOf, readBack, withBack } from '@/utils/nav'
 import DialogMaxBtn from '@/components/player/DialogMaxBtn.vue'
 import DialogResizeHandles from '@/components/player/DialogResizeHandles.vue'
 import { useDialogResize } from '@/composables/useDialogResize'
-
 /**
  * 首页「笔记」入口（以视频为单位聚合笔记+句收藏）：
  * - 仅收藏无笔记的视频也进本页；封面显示「N 条笔记 · M 收藏」；
@@ -47,7 +50,7 @@ const loadError = ref('')
 
 /** 2026-12-08「从哪进回哪」：有 ?back= 就回来源页（如频道页），否则回工作台/素材库 */
 const backTo = readBack(route.query)
-const backLabel = computed(() => backLabelOf(backTo) || '工作台')
+const backLabel = computed(() => backLabelOf(backTo) || tr('learn.19179fd4'))
 function goBack() {
   router.push(backTo || '/workbench')
 }
@@ -103,9 +106,29 @@ onMounted(async () => {
   try {
     await loadAll()
   } catch (e) {
-    loadError.value = e instanceof Error ? e.message : '加载失败'
+    loadError.value = e instanceof Error ? e.message : tr('learn.d1eed79d')
   } finally {
     loading.value = false
+  }
+})
+
+/* 2026-12-22：AI 写操作（分组/分类/归档等）完成后立即刷新笔记页数据 */
+let aiDataRefreshTimer: number | undefined
+function onAiDataChanged(ev: Event) {
+  const domain = (ev as CustomEvent<{ domain?: string }>).detail?.domain || 'all'
+  if (domain !== 'tasks' && domain !== 'all') return
+  if (aiDataRefreshTimer) window.clearTimeout(aiDataRefreshTimer)
+  aiDataRefreshTimer = window.setTimeout(() => {
+    aiDataRefreshTimer = undefined
+    void loadAll()
+  }, 150)
+}
+onMounted(() => window.addEventListener('v2n-ai-data-changed', onAiDataChanged))
+onBeforeUnmount(() => {
+  window.removeEventListener('v2n-ai-data-changed', onAiDataChanged)
+  if (aiDataRefreshTimer) {
+    window.clearTimeout(aiDataRefreshTimer)
+    aiDataRefreshTimer = undefined
   }
 })
 
@@ -194,21 +217,12 @@ function subGroupCountOf(groupId: number): number {
 }
 
 /* ---------- 卡片序列 ---------- */
-type CardItem = {
-  key: string
-  type: 'group' | 'note'
-  id: number
-  boardOrder: number | null
-  label: string
-  row?: NoteSummaryVO
-}
-
 const toGroupItem = (g: GroupVO): CardItem => ({
   key: `g${g.id}`, type: 'group', id: g.id, boardOrder: g.boardOrder, label: g.name,
 })
 const toNoteItem = (r: NoteSummaryVO): CardItem => ({
   // 2026-12-06 分组隔离：笔记页用自己的顺序列（notesBoardOrder）
-  key: `t${r.taskId}`, type: 'note', id: r.taskId, boardOrder: r.notesBoardOrder, label: r.title || '未命名视频', row: r,
+  key: `t${r.taskId}`, type: 'task', id: r.taskId, boardOrder: r.notesBoardOrder, label: r.title || tr('learn.0e3f3274'), row: r,
 })
 
 /** 买家「按期号排序」选项守卫：列表中至少一条带 issueNo 才显示 */
@@ -299,7 +313,7 @@ const searchResultCards = computed<CardItem[]>(() => {
   const pool =
     gid == null ? shownRows.value : shownRows.value.filter((r) => r.notesGroupId != null && scopeIds!.has(r.notesGroupId))
   return pool
-    .map((r) => ({ it: toNoteItem(r), score: fuzzyScore(r.title || '未命名视频', q) }))
+    .map((r) => ({ it: toNoteItem(r), score: fuzzyScore(r.title || tr('learn.0e3f3274'), q) }))
     .filter((c) => c.score > 0)
     .sort((a, b) => b.score - a.score || cmpCard(a.it, b.it))
     .map((c) => c.it)
@@ -312,336 +326,18 @@ const visibleCards = computed<CardItem[]>(() => {
   return [...subGroupCards.value, ...groupNotes.value.map(toNoteItem)].sort(cmpCard)
 })
 
-/* ---------- 拖拽体系（移植工作台同款：长按进入拖动 / 触屏悬而未决松手弹菜单 / 拖到卡片上建组入组 / 空白处排序） ---------- */
+/* ---------- 卡片拖拽 / 批量选择（复用工作台 composable，差异通过 options 注入） ---------- */
 /** 本页网格是「有笔记/收藏」子集视图，而拖拽落库的 index 是全层规范序列下标——落点必须经 toLayerIndex
  *  换算（否则会插进隐藏卡中间）。仅自定义排序 + 显示分组时可拖拽；时间序/搜索/平铺视图顺序固定。 */
-const LONG_PRESS_MS = 500
-const armedKey = ref<string | null>(null)
-const armedLabel = ref('')
-const draggingKey = ref<string | null>(null)
-const dropTargetKey = ref<string | null>(null)
-const overGroupBar = ref(false)
-const gridEl = ref<HTMLElement | null>(null)
 const pageScrollEl = ref<HTMLElement | null>(null)
-/** 拖动/长按菜单结束后的 350ms 内忽略卡片 click（浏览器松手仍会派发 click，防误打开） */
-let dragEndedAt = 0
-
-interface DragState {
-  key: string
-  type: 'group' | 'note'
-  id: number
-  el: HTMLElement
-  clone: HTMLElement
-  startX: number
-  startY: number
-  lastX: number
-  lastY: number
-  view: 'main' | 'group'
-  touch: boolean
-}
-let drag: DragState | null = null
-const EDGE_ZONE = 64
-const EDGE_MAX_SPEED = 16
-let autoScrollTimer: number | undefined
-let press: { item: CardItem; el: HTMLElement; x: number; y: number; touch: boolean } | null = null
-let pressTimer: number | null = null
-/** 长按到点后的「悬而未决」态（触屏）：松手=打开操作菜单，移动=转入拖动排序（自定义排序时） */
-const pressMenuPending = ref(false)
-
+const batchMode = ref(false)
+const batchKeys = ref<string[]>([])
+const batchBusy = ref(false)
+const expandedIds = ref<Set<number>>(new Set())
 /** 当前是否允许拖拽：员工 + 自定义排序 + 显示分组 + 非搜索（买家永不进入拖拽 UI 态） */
 const dragAllowed = computed(
   () => manage.value && sortBy.value === 'custom' && uiPrefs.showGroups && !searching.value,
 )
-
-function disarm() {
-  armedKey.value = null
-}
-
-/** Esc 取消进行中的拖拽：清理克隆与监听但不落库 */
-function cancelDrag() {
-  if (!drag) return
-  dragEndedAt = Date.now()
-  document.removeEventListener('pointermove', onDragMove)
-  document.removeEventListener('pointerup', onDragUp)
-  document.removeEventListener('pointercancel', onDragPointerCancel)
-  document.removeEventListener('touchmove', onDragTouchMove)
-  document.removeEventListener('touchend', onDragTouchEnd)
-  document.removeEventListener('touchcancel', onDragTouchCancel)
-  stopAutoScroll()
-  clearDragStyle()
-  drag = null
-  dropTargetKey.value = null
-  overGroupBar.value = false
-  armedKey.value = null
-}
-
-function isInteractive(t: EventTarget | null): boolean {
-  return !!(t instanceof Element && t.closest('button, a, input, textarea, .el-dropdown, .el-checkbox'))
-}
-
-/** 按下卡片：批量模式不进入拖动/长按（点击=勾选）；触屏长按=悬而未决（松手菜单/移动转拖动），
- *  桌面长按=直接进入拖动（仅自定义排序；其它排序顺序固定不可拖，桌面菜单走右键） */
-function onCardPointerDown(e: PointerEvent, item: CardItem) {
-  if (batchMode.value || !manage.value) return
-  if (e.button !== 0) return // 右键留给卡片菜单
-  if (isInteractive(e.target) || press) return
-  if (searching.value) return
-  const touch = e.pointerType === 'touch'
-  if (!touch && !dragAllowed.value) return
-  if (armedKey.value === item.key) {
-    beginDrag(e.currentTarget as HTMLElement, item, e.clientX, e.clientY, touch)
-    e.preventDefault()
-    return
-  }
-  press = { item, el: e.currentTarget as HTMLElement, x: e.clientX, y: e.clientY, touch }
-  pressTimer = window.setTimeout(fireLongPress, LONG_PRESS_MS)
-  document.addEventListener('pointermove', onPressMove)
-  document.addEventListener('pointerup', onPressEnd)
-  document.addEventListener('pointercancel', onPressPointerCancel)
-  if (touch) {
-    // 触摸流兜底：Android 长按被系统接管时会 pointercancel 掐断指针流，触摸事件流不受影响（真机坑）
-    document.addEventListener('touchmove', onPressTouchMove, { passive: false })
-    document.addEventListener('touchend', onPressTouchEnd)
-    document.addEventListener('touchcancel', onPressTouchCancel)
-  }
-  e.preventDefault() // 阻止长按触发的文字选择起点
-}
-
-function onPressMove(e: PointerEvent) {
-  if (!press) return
-  const dx = e.clientX - press.x
-  const dy = e.clientY - press.y
-  if (Math.hypot(dx, dy) > 12) {
-    if (pressMenuPending.value && press && dragAllowed.value) {
-      // 长按后移动：转入拖动排序（菜单不弹），从当前位置开始拖
-      const { item, el, touch } = press
-      e.preventDefault()
-      cancelPress()
-      armedKey.value = item.key
-      armedLabel.value = item.label
-      beginDrag(el, item, e.clientX, e.clientY, touch)
-      return
-    }
-    cancelPress()
-    return
-  }
-  // 悬而未决态不校准原点：阈值按按下点累计位移（慢速拖动也能跨过阈值，真机坑）
-  if (!pressMenuPending.value) {
-    press.x = e.clientX
-    press.y = e.clientY
-  }
-}
-
-function onPressEnd(e: PointerEvent) {
-  if (pressMenuPending.value && press) {
-    // 触屏长按松手：打开卡片操作菜单（拖动排序见 onPressMove 分流）
-    const item = press.item
-    const { clientX, clientY } = e
-    cancelPress()
-    openCtxMenuAt(item, clientX, clientY)
-    return
-  }
-  cancelPress()
-}
-
-function cancelPress() {
-  pressMenuPending.value = false
-  if (pressTimer != null) {
-    window.clearTimeout(pressTimer)
-    pressTimer = null
-  }
-  press = null
-  document.removeEventListener('pointermove', onPressMove)
-  document.removeEventListener('pointerup', onPressEnd)
-  document.removeEventListener('pointercancel', onPressPointerCancel)
-  document.removeEventListener('touchmove', onPressTouchMove)
-  document.removeEventListener('touchend', onPressTouchEnd)
-  document.removeEventListener('touchcancel', onPressTouchCancel)
-}
-
-/** 指针流被系统长按/滚动接管取消：绝不当松手处理（悬而未决态保留 press，由触摸流监听继续驱动） */
-function onPressPointerCancel() {
-  if (!press) return
-  document.removeEventListener('pointermove', onPressMove)
-  document.removeEventListener('pointerup', onPressEnd)
-  document.removeEventListener('pointercancel', onPressPointerCancel)
-  if (!pressMenuPending.value) cancelPress()
-}
-
-function onPressTouchMove(e: TouchEvent) {
-  if (!press) return
-  const t = e.touches[0]
-  if (!t) return
-  const dx = t.clientX - press.x
-  const dy = t.clientY - press.y
-  if (Math.hypot(dx, dy) > 12) {
-    if (pressMenuPending.value && press && dragAllowed.value) {
-      const { item, el } = press
-      if (e.cancelable) e.preventDefault()
-      cancelPress()
-      armedKey.value = item.key
-      armedLabel.value = item.label
-      beginDrag(el, item, t.clientX, t.clientY, true)
-      return
-    }
-    cancelPress()
-    return
-  }
-  if (!pressMenuPending.value) {
-    press.x = t.clientX
-    press.y = t.clientY
-  }
-  if (e.cancelable && pressMenuPending.value) e.preventDefault() // 悬而未决期不吃滚动（移动=拖动意图）
-}
-
-function onPressTouchEnd(e: TouchEvent) {
-  if (!press) return
-  if (pressMenuPending.value && press) {
-    const item = press.item
-    const t = e.changedTouches[0]
-    cancelPress()
-    openCtxMenuAt(item, t?.clientX ?? 0, t?.clientY ?? 0)
-    return
-  }
-  cancelPress()
-}
-
-function onPressTouchCancel() {
-  cancelPress() // 系统级接管（来电等）：整体取消
-}
-
-/** 长按到点：触屏=悬而未决（松手弹菜单 / 移动转拖动）；桌面=直接进入拖动（仅自定义排序会走到这） */
-function fireLongPress() {
-  pressTimer = null
-  if (!press) return
-  const { item, el, x, y, touch } = press
-  if (touch) {
-    pressMenuPending.value = true
-    armedKey.value = item.key
-    armedLabel.value = item.label
-    return
-  }
-  cancelPress()
-  armedKey.value = item.key
-  armedLabel.value = item.label
-  beginDrag(el, item, x, y, false)
-}
-
-function beginDrag(el: HTMLElement, item: CardItem, x: number, y: number, fromTouch = false) {
-  // 本体留在网格占位，用 fixed 克隆跟随指针（不产生滚动溢出，边缘自动滚动无需坐标补偿）
-  const rect = el.getBoundingClientRect()
-  const clone = el.cloneNode(true) as HTMLElement
-  clone.classList.remove('drag-source', 'drag-armed')
-  clone.classList.add('drag-clone')
-  clone.style.width = `${rect.width}px`
-  clone.style.left = `${rect.left}px`
-  clone.style.top = `${rect.top}px`
-  document.body.appendChild(clone)
-  draggingKey.value = item.key
-  drag = {
-    key: item.key, type: item.type, id: item.id, el, clone,
-    startX: x, startY: y, lastX: x, lastY: y,
-    view: activeGroupId.value == null ? 'main' : 'group',
-    touch: fromTouch,
-  }
-  document.addEventListener('pointermove', onDragMove)
-  document.addEventListener('pointerup', onDragUp)
-  document.addEventListener('pointercancel', onDragPointerCancel)
-  if (fromTouch) {
-    document.addEventListener('touchmove', onDragTouchMove, { passive: false })
-    document.addEventListener('touchend', onDragTouchEnd)
-    document.addEventListener('touchcancel', onDragTouchCancel)
-  }
-}
-
-function onDragPointerCancel() {
-  if (drag?.touch) return
-  onDragUp()
-}
-
-function onDragTouchMove(e: TouchEvent) {
-  if (!drag) return
-  const t = e.touches[0]
-  if (!t) return
-  drag.lastX = t.clientX
-  drag.lastY = t.clientY
-  drag.clone.style.transform = `translate(${t.clientX - drag.startX}px, ${t.clientY - drag.startY}px)`
-  updateDropTarget(t.clientX, t.clientY)
-  startAutoScroll()
-  if (e.cancelable) e.preventDefault()
-}
-
-function onDragTouchEnd(e: TouchEvent) {
-  if (e.touches.length > 0) return
-  onDragUp()
-}
-
-function onDragTouchCancel() {
-  if (drag) cancelDrag()
-}
-
-function onDragMove(ev: PointerEvent) {
-  if (!drag) return
-  drag.lastX = ev.clientX
-  drag.lastY = ev.clientY
-  drag.clone.style.transform = `translate(${ev.clientX - drag.startX}px, ${ev.clientY - drag.startY}px)`
-  updateDropTarget(ev.clientX, ev.clientY)
-  startAutoScroll()
-}
-
-function updateDropTarget(x: number, y: number) {
-  const under = document.elementFromPoint(x, y)
-  overGroupBar.value = !!(under && under.closest('.group-back-bar'))
-  const hit = under && under.closest('.task-card:not(.drag-clone)')
-  dropTargetKey.value = overGroupBar.value ? null : ((hit as HTMLElement | null)?.dataset.key ?? null)
-}
-
-/** 指针贴近视口上/下边缘时页面自动滚动 */
-function startAutoScroll() {
-  if (autoScrollTimer) return
-  autoScrollTimer = window.setInterval(() => {
-    if (!drag) {
-      stopAutoScroll()
-      return
-    }
-    const vh = window.innerHeight
-    let dy = 0
-    if (drag.lastY < EDGE_ZONE) {
-      dy = -Math.ceil((1 - drag.lastY / EDGE_ZONE) * EDGE_MAX_SPEED)
-    } else if (drag.lastY > vh - EDGE_ZONE) {
-      dy = Math.ceil((1 - (vh - drag.lastY) / EDGE_ZONE) * EDGE_MAX_SPEED)
-    }
-    if (dy !== 0) {
-      pageScrollEl.value?.scrollBy(0, dy)
-      updateDropTarget(drag.lastX, drag.lastY)
-    }
-  }, 16)
-}
-
-function stopAutoScroll() {
-  if (autoScrollTimer) {
-    window.clearInterval(autoScrollTimer)
-    autoScrollTimer = undefined
-  }
-}
-
-function clearDragStyle() {
-  if (!drag) return
-  draggingKey.value = null
-  drag.clone.remove()
-}
-
-/** 计算落点对应的可见卡插入位置（遍历网格中其他卡片的几何位置） */
-function dropIndexAt(cx: number, cy: number): number {
-  if (!gridEl.value) return 0
-  const cards = [...gridEl.value.querySelectorAll<HTMLElement>('.task-card:not(.dragging)')]
-  for (let i = 0; i < cards.length; i++) {
-    const cr = cards[i].getBoundingClientRect()
-    if (cy < cr.top - 6) return i
-    if (cy <= cr.bottom + 6 && cx < cr.left + cr.width / 2) return i
-  }
-  return cards.length
-}
 
 /** 全层规范序列（该层全部组卡+任务卡按棋盘序号并集排序；含不可见卡：空分组/无笔记任务/归档段） */
 function cmpBoard(a: CardItem, b: CardItem): number {
@@ -658,7 +354,7 @@ function fullLayerSeq(layerGroupId: number | null): CardItem[] {
     .map(toGroupItem)
   for (const t of allTasks.value) {
     if ((t.notesGroupId ?? null) === layerGroupId) {
-      items.push({ key: `t${t.id}`, type: 'note', id: t.id, boardOrder: t.notesBoardOrder ?? null, label: t.title || '未命名视频' })
+      items.push({ key: `t${t.id}`, type: 'task', id: t.id, boardOrder: t.notesBoardOrder ?? null, label: t.title || tr('learn.0e3f3274') })
     }
   }
   return items.sort(cmpBoard)
@@ -679,188 +375,87 @@ function toLayerIndex(layerGroupId: number | null, seqV: CardItem[], dropIdx: nu
   return pos < 0 ? full.length : Math.max(0, pos)
 }
 
-/** 拖拽落位（意图）：把卡片插到可见序列中相邻卡的旁边（锚点口径，2026-12-08 统一）。
- *
- * 为什么不发绝对下标：服务端规范序列包含「不可见卡」（空分组/无笔记任务/归档段），
- * 与本页可见子集的下标空间不同；toLayerIndex 的换算虽已尽力对齐，但只要任一边的
- * 可见性判定有出入（筛选、空分组判定、归档段落）就会整体错位。
- * 锚点只依赖「相邻卡片是谁」，与集合疏密无关。
- *
- * @param seqV  参与落点计算的可视序列（默认用 fullLayerSeq 的全层序列）
- * @param index 移除被拖卡后的插入位下标
- */
-async function moveCardTo(
-  layerGroupId: number | null,
-  type: 'group' | 'note',
-  id: number,
-  index: number,
-  seqV?: CardItem[],
-) {
-  const apiType = type === 'note' ? 'task' : 'group'
-  const selfKey = `${type === 'group' ? 'g' : 't'}${id}`
-  const seq = (seqV ?? fullLayerSeq(layerGroupId)).filter((it) => it.key !== selfKey)
-  const i = Math.max(0, Math.min(index, seq.length))
-  let anchor: { type: 'task' | 'group'; id: number } | null = null
-  let side: 'before' | 'after' = 'after'
-  if (i > 0) {
-    const prev = seq[i - 1]
-    anchor = { type: prev.type === 'group' ? 'group' : 'task', id: prev.id }
-    side = 'after'
-  } else if (seq.length > 0) {
-    const next = seq[0]
-    anchor = { type: next.type === 'group' ? 'group' : 'task', id: next.id }
-    side = 'before'
-  }
-  try {
-    await moveBoardCard(layerGroupId, apiType, id, anchor, side, 'notes')
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '保存顺序失败')
-  }
-  await reloadBoard()
-}
+const dragApi = useTaskDrag({
+  state: {
+    tasks: allTasks,
+    groups,
+    activeGroupId,
+    activeGroup,
+    activeCards: visibleCards,
+    visibleCards,
+    mainSequence,
+    subGroupCards,
+    groupCardsVisible,
+    searching,
+    sortBy,
+    canDragSort: computed(() => dragAllowed.value),
+    batchMode,
+    pageScrollEl,
+    pendingOrder: ref<string[] | null>(null),
+  },
+  actions: { refresh: loadRows, loadGroups, closeGroup, autoGroupName, cmpCard, toGroupItem, openCtxMenuAt },
+  options: {
+    boardScope: 'notes',
+    refreshAfterChange: reloadBoard,
+    interactiveSelector: 'button, a, input, textarea, .el-dropdown, .el-checkbox',
+    ignoreShowGroupsForTouchPress: true,
+    blockTaskDragInTimeSort: false,
+    touchLongPressPending: () => true,
+    isDragAllowed: () => dragAllowed.value,
+    pressMoveRequiresDragAllowed: true,
+    preventTouchMoveOutsidePending: true,
+    dragGroupPrompt: false,
+    rootLayerLabel: tr('learn.823f36a5'),
+    directDrop: true,
+    fullSequence: fullLayerSeq,
+    resolveDropIndex: toLayerIndex,
+  },
+})
+const {
+  gridEl, armedKey, armedLabel, draggingKey, dropTargetKey, overGroupBar, pressMenuPending,
+  onCardPointerDown, disarm, cancelDrag, onTouchMove, isDragJustEnded, prepareOpenCardMenu,
+  isDragFlowActive, isInteractive,
+} = dragApi
 
-async function onDragUp() {
-  document.removeEventListener('pointermove', onDragMove)
-  document.removeEventListener('pointerup', onDragUp)
-  document.removeEventListener('pointercancel', onDragPointerCancel)
-  document.removeEventListener('touchmove', onDragTouchMove)
-  document.removeEventListener('touchend', onDragTouchEnd)
-  document.removeEventListener('touchcancel', onDragTouchCancel)
-  stopAutoScroll()
-  dragEndedAt = Date.now()
-  const d = drag
-  const targetKey = dropTargetKey.value
-  const toBar = overGroupBar.value
-  const dropX = d?.lastX ?? 0
-  const dropY = d?.lastY ?? 0
-  clearDragStyle()
-  drag = null
-  dropTargetKey.value = null
-  overGroupBar.value = false
-  disarm()
-  if (!d) return
-  if (!dragAllowed.value) return // 拖动中排序/分组偏好被切换：放弃落库
-
-  const target = targetKey ? visibleCards.value.find((it) => it.key === targetKey) : undefined
-
-  if (d.view === 'main') {
-    if (!target) {
-      // 空白处松开：按落点调整顺序（可见子集落点换算成全层下标后落库）
-      const idx = toLayerIndex(null, visibleCards.value, dropIndexAt(dropX, dropY), d.key)
-      await moveCardTo(null, d.type, d.id, idx)
-      return
-    }
-    if (target.key === d.key) return
-    if (target.type === 'note' && d.type === 'note' && d.id !== target.id) {
-      await mergeIntoNewGroup(d.id, target.id) // 视频拖到视频上 → 合并建组
-    } else if (target.type === 'group' && d.type === 'note') {
-      await moveIntoGroup(d.id, target.id) // 视频拖到分组卡上 → 移入分组
-    } else if (target.type === 'group' && d.type === 'group' && d.id !== target.id) {
-      await moveGroupCard(d.id, target.id) // 分组卡拖到分组卡上 → 挂为它的子分组
-    }
-    return
-  }
-
-  // 组页视图
-  if (toBar) {
-    if (d.type === 'group') {
-      // 子分组卡拖到顶部返回条 → 上移一层
-      const to = activeGroup.value?.parentId ?? null
-      await moveGroupCard(d.id, to)
-      await placeBeforeGroupCard('group', d.id)
-    } else {
-      await moveOutOfGroup(d.id) // 视频拖到顶部返回条 → 移到上一层
-    }
-    return
-  }
-  if (d.type === 'note' && target && target.type === 'note' && d.id !== target.id) {
-    await mergeIntoNewGroup(d.id, target.id) // 组内视频拖到视频上 → 当前分组内建子分组
-    return
-  }
-  if (d.type === 'note' && target && target.type === 'group') {
-    await moveIntoGroup(d.id, target.id) // 组内视频拖到子分组卡上 → 移入该子分组
-    return
-  }
-  if (d.type === 'group' && target && target.type === 'group' && d.id !== target.id) {
-    await moveGroupCard(d.id, target.id)
-    return
-  }
-  if (!target) {
-    const idx = toLayerIndex(activeGroupId.value, visibleCards.value, dropIndexAt(dropX, dropY), d.key)
-    await moveCardTo(activeGroupId.value, d.type, d.id, idx)
-    return
-  }
-}
-
-async function mergeIntoNewGroup(taskA: number, taskB: number) {
-  const name = autoGroupName()
-  try {
-    await createGroup(name, [taskA, taskB], activeGroupId.value, 'notes')
-    ElMessage.success(activeGroupId.value == null ? `已创建分组「${name}」` : `已在分组内创建「${name}」`)
-    await reloadBoard()
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '创建分组失败')
-  }
-}
-
-/** 移动分组：toParentId=null 移出到顶层；=某分组 id 则挂为它的子分组 */
-async function moveGroupCard(groupId: number, toParentId: number | null) {
-  try {
-    const g = groups.value.find((v) => v.id === groupId)
-    await moveGroup(groupId, toParentId)
-    if (toParentId == null) {
-      ElMessage.success(g ? `分组「${g.name}」已移出到顶层` : '已移出到顶层')
-    } else {
-      const t = groups.value.find((v) => v.id === toParentId)
-      if (activeGroupId.value === groupId) closeGroup() // 分组被移入别的分组后，当前页不再显示它
-      ElMessage.success(g && t ? `分组「${g.name}」已移入「${t.name}」` : '已移动分组')
-    }
-    await reloadBoard()
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
-  }
-}
-
-async function moveIntoGroup(taskId: number, groupId: number) {
-  try {
-    const g = groups.value.find((v) => v.id === groupId)
-    await setTaskGroup(taskId, groupId, 'notes')
-    ElMessage.success(g ? `已移入分组「${g.name}」` : '已移入分组')
-    await reloadBoard()
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
-  }
-}
-
-/** 拖出分组后的落位：插到上一层规范序列中「当前分组卡」之前（全层序列下标直接可用） */
-async function placeBeforeGroupCard(type: 'group' | 'note', id: number) {
-  const fromGroupId = activeGroupId.value
-  if (fromGroupId == null) return
-  const parent = groups.value.find((g) => g.id === fromGroupId)?.parentId ?? null
-  const seq = fullLayerSeq(parent).filter((it) => it.key !== (type === 'group' ? `g${id}` : `t${id}`))
-  const xi = seq.findIndex((it) => it.key === `g${fromGroupId}`)
-  await moveCardTo(parent, type, id, xi < 0 ? seq.length : xi)
-}
-
-/** 视频拖到顶部返回条 → 移到当前分组的上一层（父分组；顶级分组的上一层是顶层） */
-async function moveOutOfGroup(taskId: number) {
-  const parent = activeGroup.value?.parentId ?? null
-  try {
-    await setTaskGroup(taskId, parent, 'notes')
-    const t = parent != null ? groups.value.find((v) => v.id === parent) : null
-    ElMessage.success(t ? `已移到「${t.name}」` : '已移出到顶层')
-    await reloadBoard()
-    await placeBeforeGroupCard('note', taskId)
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
-  }
-}
-
-/** 触屏拖动/悬而未决期阻止页面滚动（iOS Safari 必须非 passive touchmove preventDefault） */
-function onTouchMove(e: TouchEvent) {
-  if (drag || pressMenuPending.value) e.preventDefault()
-}
-
+const selectionApi = useTaskSelection({
+  state: {
+    activeCards: visibleCards,
+    visibleCards,
+    tasks: allTasks,
+    groups,
+    categories,
+    activeGroupId,
+    expandedIds,
+    batchMode,
+    batchKeys,
+    batchBusy,
+  },
+  actions: {
+    refresh: loadRows,
+    loadGroups,
+    loadCategories,
+    closeGroup,
+    autoGroupName,
+    doomedGroupIds,
+    closeCtxMenu,
+    closeBlankMenu,
+  },
+  options: {
+    boardScope: 'notes',
+    refreshAfterBoardChange: reloadBoard,
+    refreshAfterCategory: reloadRowsCats,
+    groupNoteCount: (doomed) => groups.value.filter((g) => doomed.has(g.id)).reduce((s, g) => s + g.noteCount, 0),
+    rootTargetLabel: tr('learn.823f36a5'),
+    noteUnit: tr('learn.c0370db7'),
+    noteFailUnit: tr('learn.5ced2760'),
+  },
+})
+const {
+  batchSelGroups, batchSelNotes, batchCommonCat, batchAllSelected, batchSomeSelected,
+  enterBatch, exitBatch, toggleBatchItem, toggleBatchAll, moveDlg, moveExpandedIds, toggleMoveExpand,
+  moveTreeRows, moveCurrentId, isMoveRowDisabled, openMoveDialog, pickMoveTarget, confirmMove,
+  onBatchMove, onBatchGroup, onBatchCategory, onBatchDisband, onBatchDelete,
+} = selectionApi
 /* ---------- 分类 ---------- */
 async function reloadRowsCats() {
   await Promise.all([loadRows(), loadCategories()])
@@ -869,30 +464,30 @@ async function reloadRowsCats() {
 async function onMoveCategory(r: NoteSummaryVO, categoryId: number | null) {
   try {
     await setTaskCategory(r.taskId, categoryId)
-    ElMessage.success(categoryId === null ? '已移出分类' : '已移动到分类')
+    ElMessage.success(categoryId === null ? tr('learn.d9d531e7') : tr('learn.a2d66597'))
     await reloadRowsCats()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '操作失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.f62e5514'))
   }
 }
 
 async function onCatCommand(r: NoteSummaryVO, cmd: string | number | object) {
   if (cmd === '__new') {
-    const box = await ElMessageBox.prompt('输入新分类名称', '新建分类', {
+    const box = await ElMessageBox.prompt(tr('learn.1b2dfcba'), tr('learn.13e2bfa4'), {
       inputPattern: /\S+/,
-      inputErrorMessage: '名称不能为空',
-      confirmButtonText: '创建',
-      cancelButtonText: '取消',
+      inputErrorMessage: tr('learn.986768b4'),
+      confirmButtonText: tr('learn.5bde7b24'),
+      cancelButtonText: tr('learn.89b0e4bc'),
     }).catch(() => null)
     if (!box) return
     const { value } = box
     try {
       const c = await createCategory(value.trim())
-      ElMessage.success('分类已创建')
+      ElMessage.success(tr('learn.941db69b'))
       await loadCategories()
       await onMoveCategory(r, c.id) // 创建后直接移入
     } catch (e) {
-      ElMessage.error(e instanceof Error ? e.message : '创建失败')
+      ElMessage.error(e instanceof Error ? e.message : tr('learn.2cfbb33f'))
     }
     return
   }
@@ -922,17 +517,17 @@ async function onCreateCategoryInline() {
     newCatName.value = ''
     await loadCategories()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '创建失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.2cfbb33f'))
   }
 }
 
 async function onRenameCategory(c: CategoryVO) {
-  const box = await ElMessageBox.prompt('修改分类名称', '重命名', {
+  const box = await ElMessageBox.prompt(tr('learn.0a74434c'), tr('learn.93e80936'), {
     inputValue: c.name,
     inputPattern: /\S+/,
-    inputErrorMessage: '名称不能为空',
-    confirmButtonText: '保存',
-    cancelButtonText: '取消',
+    inputErrorMessage: tr('learn.986768b4'),
+    confirmButtonText: tr('learn.2f817fcd'),
+    cancelButtonText: tr('learn.89b0e4bc'),
   }).catch(() => null)
   if (!box) return
   const { value } = box
@@ -940,16 +535,16 @@ async function onRenameCategory(c: CategoryVO) {
     await renameCategory(c.id, value.trim())
     await loadCategories()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '重命名失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.1b8178ac'))
   }
 }
 
 async function onDeleteCategory(c: CategoryVO) {
   try {
     await ElMessageBox.confirm(
-      `删除分类「${c.name}」？该分类下的任务将变为未分类（任务本身不受影响）。`,
-      '删除分类',
-      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' },
+      tr('learn.c8544d48', [c.name]),
+      tr('learn.db76666d'),
+      { type: 'warning', confirmButtonText: tr('learn.c390ca0b'), cancelButtonText: tr('learn.89b0e4bc') },
     )
   } catch {
     return
@@ -957,10 +552,10 @@ async function onDeleteCategory(c: CategoryVO) {
   try {
     await deleteCategory(c.id)
     if (catFilter.value === c.id) catFilter.value = 'all'
-    ElMessage.success('分类已删除')
+    ElMessage.success(tr('learn.0cf03420'))
     await reloadRowsCats()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '删除失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.2f2b9e45'))
   }
 }
 
@@ -991,10 +586,10 @@ async function execGroupRemoval(g: GroupVO, deleteTasks: boolean) {
     await deleteGroup(g.id, deleteTasks || undefined)
     // 当前打开的组页若是被删组（或其后代）则回顶层
     if (activeGroupId.value != null && doomed.has(activeGroupId.value)) closeGroup()
-    ElMessage.success(deleteTasks ? '分组已删除' : '分组已解散')
+    ElMessage.success(deleteTasks ? tr('learn.d15efdb6') : tr('learn.3edfbe1f'))
     await reloadBoard()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : deleteTasks ? '删除失败' : '解散失败')
+    ElMessage.error(e instanceof Error ? e.message : deleteTasks ? tr('learn.2f2b9e45') : tr('learn.7a24e032'))
   }
 }
 
@@ -1005,12 +600,12 @@ async function onDisbandGroup(g: GroupVO) {
       const subCount = doomedGroupIds(g).length - 1
       const noteCount = noteCountWithin(g)
       const tip = subCount > 0
-        ? `解散分组「${g.name}」？其中的 ${subCount} 个子分组将一并解散，${noteCount} 篇笔记（含子分组内）将移出到上一层，笔记本身不受影响。`
-        : `解散分组「${g.name}」？组内 ${noteCount} 篇笔记将移出到上一层，笔记本身不受影响。`
-      await ElMessageBox.confirm(tip, '解散分组', {
+        ? tr('learn.8f107d21', [g.name, subCount, noteCount])
+        : tr('learn.df719df2', [g.name, noteCount])
+      await ElMessageBox.confirm(tip, tr('learn.34b9128b'), {
         type: 'warning',
-        confirmButtonText: '解散',
-        cancelButtonText: '取消',
+        confirmButtonText: tr('learn.a20c52ba'),
+        cancelButtonText: tr('learn.89b0e4bc'),
       })
     } catch {
       return
@@ -1026,12 +621,12 @@ async function onDeleteGroup(g: GroupVO) {
       const subCount = doomedGroupIds(g).length - 1
       const noteCount = noteCountWithin(g)
       const tip = subCount > 0
-        ? `删除分组「${g.name}」？其中的 ${subCount} 个子分组与 ${noteCount} 篇笔记（含子分组内）将一并永久删除，删除后不可恢复！`
-        : `删除分组「${g.name}」？组内 ${noteCount} 篇笔记将一并永久删除，删除后不可恢复！`
-      await ElMessageBox.confirm(tip, '删除分组', {
+        ? tr('learn.5858c6ef', [g.name, subCount, noteCount])
+        : tr('learn.b69acebd', [g.name, noteCount])
+      await ElMessageBox.confirm(tip, tr('learn.139c98a4'), {
         type: 'error',
-        confirmButtonText: '永久删除',
-        cancelButtonText: '取消',
+        confirmButtonText: tr('learn.ad6f49c3'),
+        cancelButtonText: tr('learn.89b0e4bc'),
       })
     } catch {
       return
@@ -1041,12 +636,12 @@ async function onDeleteGroup(g: GroupVO) {
 }
 
 async function onRenameGroup(g: GroupVO) {
-  const box = await ElMessageBox.prompt('修改分组名称', '重命名', {
+  const box = await ElMessageBox.prompt(tr('learn.dd679707'), tr('learn.93e80936'), {
     inputValue: g.name,
     inputPattern: /\S+/,
-    inputErrorMessage: '名称不能为空',
-    confirmButtonText: '保存',
-    cancelButtonText: '取消',
+    inputErrorMessage: tr('learn.986768b4'),
+    confirmButtonText: tr('learn.2f817fcd'),
+    cancelButtonText: tr('learn.89b0e4bc'),
   }).catch(() => null)
   if (!box) return
   const { value } = box
@@ -1054,20 +649,19 @@ async function onRenameGroup(g: GroupVO) {
     await renameGroup(g.id, value.trim())
     await loadGroups()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '重命名失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.1b8178ac'))
   }
 }
 
 /** 自动命名：新建分组、新建分组2…（跳过已占用名） */
 function autoGroupName(): string {
   const names = new Set(groups.value.map((g) => g.name))
-  let name = '新建分组'
-  for (let i = 2; names.has(name); i++) name = `新建分组${i}`
+  let name = tr('learn.8950ccfd')
+  for (let i = 2; names.has(name); i++) name = tr('learn.79be6d2b', [i])
   return name
 }
 
 /* ---------- 分组管理（树 + 两步建组，与工作台同款） ---------- */
-const expandedIds = ref<Set<number>>(new Set())
 let groupTreeInitDone = false
 
 function toggleExpand(id: number) {
@@ -1103,7 +697,7 @@ const groupRows = computed(() => {
 /** 行内计数：直属子分组数 + 直属笔记数（服务端口径） */
 function groupCountLabel(g: GroupVO): string {
   const subs = subGroupCountOf(g.id)
-  return subs > 0 ? `${subs} 分组 · ${g.noteCount} 篇` : `${g.noteCount} 篇`
+  return subs > 0 ? tr('learn.3be18a13', [subs, g.noteCount]) : tr('learn.a4bf968e', [g.noteCount])
 }
 
 /* 新建分组（两步式）：选中树中分组作为父层 → 从对应层勾选至少一张卡片移入 */
@@ -1111,7 +705,7 @@ const newGroupName = ref('')
 const selectedManageGroupId = ref<number | null>(null)
 const selectedManageGroup = computed(() => groups.value.find((g) => g.id === selectedManageGroupId.value) ?? null)
 const newGroupPlaceholder = computed(() =>
-  selectedManageGroup.value ? `新分组名称（建为「${selectedManageGroup.value.name}」的子分组）` : '新分组名称（建为顶级分组）',
+  selectedManageGroup.value ? tr('learn.d871d27a', [selectedManageGroup.value.name]) : tr('learn.791a9c71'),
 )
 
 function onSelectManageRow(g: GroupVO) {
@@ -1137,7 +731,7 @@ const pickerCandidates = ref<CardItem[]>([])
 const pickerChecked = ref<string[]>([])
 const pickerSourceLabel = computed(() => {
   if (selectedManageGroup.value) return selectedManageGroup.value.name
-  return activeGroup.value ? `分组「${activeGroup.value.name}」` : '笔记页顶层'
+  return activeGroup.value ? tr('learn.f6ea3389', [activeGroup.value.name]) : tr('learn.0185d554')
 })
 
 /** 第一步：校验名称与来源层卡片，有卡片可移入才进入勾选步骤 */
@@ -1148,8 +742,8 @@ function onCreateGroupInline() {
   if (!source.length) {
     ElMessage.warning(
       createSourceGroupId.value == null
-        ? '当前没有可放入新分组的卡片'
-        : `「${selectedManageGroup.value?.name}」内没有可放入新分组的卡片`,
+        ? tr('learn.783ecfe2')
+        : tr('learn.97413788', [selectedManageGroup.value?.name]),
     )
     return
   }
@@ -1165,7 +759,7 @@ async function confirmManageCreate() {
   if (!name || !picks.length) return
   const parentGid = selectedManageGroupId.value
   try {
-    const created = await createGroup(name, picks.filter((c) => c.type === 'note').map((c) => c.id), parentGid, 'notes')
+    const created = await createGroup(name, picks.filter((c) => c.type === 'task').map((c) => c.id), parentGid, 'notes')
     const failedGroups: string[] = []
     for (const c of picks) {
       if (c.type === 'group') {
@@ -1177,9 +771,9 @@ async function confirmManageCreate() {
       }
     }
     if (failedGroups.length) {
-      ElMessage.warning(`分组「${name}」已创建，但 ${failedGroups.length} 个子分组挂载失败：${failedGroups.join('、')}（可在工作台重新拖入）`)
+      ElMessage.warning(tr('learn.a6734b3a', [name, failedGroups.length, failedGroups.join(tr('common.listSep'))]))
     } else {
-      ElMessage.success(`已创建分组「${name}」，${picks.length} 张卡片已移入`)
+      ElMessage.success(tr('learn.376b2f03', [name, picks.length]))
     }
     managePickerVisible.value = false
     newGroupName.value = ''
@@ -1189,361 +783,27 @@ async function confirmManageCreate() {
     expandedIds.value = next
     await reloadBoard()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '创建失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.2cfbb33f'))
   }
-}
-
-/* ---------- 移动到…（单卡菜单/批量条共用）：分组树选目标层（顶层=未分组） ---------- */
-const moveDlg = reactive({
-  visible: false,
-  targets: [] as CardItem[], // 待移动项（单卡 1 项 / 批量 N 项）
-  target: null as number | null, // 选中的目标层；null=顶层（未分组）
-  picked: false,
-})
-const moveExpandedIds = ref<Set<number>>(new Set())
-let moveTreeInitDone = false
-
-function toggleMoveExpand(id: number) {
-  const s = new Set(moveExpandedIds.value)
-  if (s.has(id)) s.delete(id)
-  else s.add(id)
-  moveExpandedIds.value = s
-}
-
-const moveTreeRows = computed(() => {
-  const byParent = new Map<number | null, GroupVO[]>()
-  for (const g of groups.value) {
-    const key = g.parentId ?? null
-    const arr = byParent.get(key)
-    if (arr) arr.push(g)
-    else byParent.set(key, [g])
-  }
-  for (const arr of byParent.values()) {
-    arr.sort((a, b) => (a.boardOrder ?? -1) - (b.boardOrder ?? -1) || b.id - a.id)
-  }
-  const rowsOut: { g: GroupVO; depth: number }[] = []
-  const walk = (parent: number | null, depth: number) => {
-    for (const g of byParent.get(parent) ?? []) {
-      rowsOut.push({ g, depth })
-      if (moveExpandedIds.value.has(g.id)) walk(g.id, depth + 1)
-    }
-  }
-  walk(null, 0)
-  return rowsOut
-})
-
-/** 分组自身 + 全部后代组 id（防环：这些行不可选为目标） */
-function selfAndDescIds(groupId: number): Set<number> {
-  const g = groups.value.find((v) => v.id === groupId)
-  return new Set(g ? doomedGroupIds(g) : [groupId])
-}
-
-/** 移动对话框里被禁用的分组行：任一待移分组自身/后代（移进去会成环） */
-const moveDisabledIds = computed(() => {
-  const s = new Set<number>()
-  for (const it of moveDlg.targets) {
-    if (it.type === 'group') for (const id of selfAndDescIds(it.id)) s.add(id)
-  }
-  return s
-})
-
-/** 单项移动时标注「当前」所在层（批量不标注：各项位置可能不同）；undefined=批量 */
-const moveCurrentId = computed<number | null | undefined>(() => {
-  if (moveDlg.targets.length !== 1) return undefined
-  const t = moveDlg.targets[0]
-  if (t.type === 'group') return groups.value.find((g) => g.id === t.id)?.parentId ?? null
-  return t.row?.notesGroupId ?? null
-})
-
-function isMoveRowDisabled(id: number | null): boolean {
-  if (id != null && moveDisabledIds.value.has(id)) return true
-  return moveCurrentId.value !== undefined && moveCurrentId.value === id // 已在目标层，移了等于没移
-}
-
-function openMoveDialog(items: CardItem[]) {
-  if (!items.length) return
-  moveDlg.targets = items
-  moveDlg.target = null
-  moveDlg.picked = false
-  if (!moveTreeInitDone) {
-    moveTreeInitDone = true
-    moveExpandedIds.value = new Set(groups.value.map((g) => g.id)) // 首次默认全部展开，此后记住折叠选择
-  }
-  moveDlg.visible = true
-}
-
-function pickMoveTarget(id: number | null) {
-  if (isMoveRowDisabled(id)) return
-  moveDlg.target = id
-  moveDlg.picked = true
-}
-
-async function confirmMove() {
-  const target = moveDlg.target
-  // 双保险（行禁用已拦截）：剔除会成环的分组项
-  const items = moveDlg.targets.filter(
-    (it) => !(it.type === 'group' && target != null && selfAndDescIds(it.id).has(target)),
-  )
-  moveDlg.visible = false
-  if (!items.length) return
-  const wasBatch = batchMode.value
-  await execMove(items, target)
-  if (wasBatch) exitBatch()
-}
-
-/** 逐项执行移动（视频=移入分组/移出到顶层；分组=挂为目标子分组/升顶级），失败项聚合提示。
- *  倒序遍历=最后移的排目标层最前，最终顺序=勾选顺序（与工作台同口径） */
-async function execMove(items: CardItem[], target: number | null) {
-  if (batchBusy.value) return
-  batchBusy.value = true
-  const targetName = target == null ? '顶层' : groups.value.find((g) => g.id === target)?.name ?? '目标分组'
-  const failed: string[] = []
-  let ok = 0
-  for (const it of [...items].reverse()) {
-    try {
-      if (it.type === 'note') await setTaskGroup(it.id, target, 'notes')
-      else await moveGroup(it.id, target)
-      ok++
-    } catch {
-      failed.push(it.label)
-    }
-  }
-  // 被移走的分组若正开着组页（或其祖先被移走导致本层失效）则回顶层
-  if (activeGroupId.value != null && items.some((it) => it.type === 'group' && selfAndDescIds(it.id).has(activeGroupId.value!))) {
-    closeGroup()
-  }
-  await reloadBoard()
-  batchBusy.value = false
-  if (failed.length) {
-    ElMessage.warning(`已移动 ${ok} 项到「${targetName}」，${failed.length} 项失败：${failed.join('、')}`)
-  } else if (items.length === 1) {
-    ElMessage.success(target == null ? '已移出到顶层' : `已移动到「${targetName}」`)
-  } else {
-    ElMessage.success(`已移动 ${ok} 项到「${targetName}」`)
-  }
-}
-
-/* ---------- 批量管理（卡片/空白右键菜单或工具栏进入）：移动/分组/分类/解散/删除 ---------- */
-const batchMode = ref(false)
-const batchKeys = ref<string[]>([])
-const batchBusy = ref(false)
-
-const batchSelItems = computed<CardItem[]>(() => visibleCards.value.filter((it) => batchKeys.value.includes(it.key)))
-const batchSelGroups = computed(() => batchSelItems.value.filter((it) => it.type === 'group'))
-/** 选中的视频（批量分类只作用于视频卡，分组项自动忽略） */
-const batchSelNotes = computed(() => batchSelItems.value.filter((it) => it.type === 'note' && it.row))
-/** 选中视频的共同分类（全部一致才高亮对应项；undefined=混合或未选视频） */
-const batchCommonCat = computed<number | null | undefined>(() => {
-  const ns = batchSelNotes.value
-  if (!ns.length) return undefined
-  const first = ns[0].row!.categoryId ?? null
-  return ns.every((it) => (it.row!.categoryId ?? null) === first) ? first : undefined
-})
-const batchAllSelected = computed(() => visibleCards.value.length > 0 && batchKeys.value.length >= visibleCards.value.length)
-const batchSomeSelected = computed(() => batchKeys.value.length > 0 && !batchAllSelected.value)
-
-function enterBatch(preselect?: CardItem) {
-  closeCtxMenu()
-  closeBlankMenu()
-  batchMode.value = true
-  batchKeys.value = preselect ? [preselect.key] : [] // 右键哪张卡进入就预选它
-}
-function exitBatch() {
-  batchMode.value = false
-  batchKeys.value = []
-}
-function toggleBatchItem(item: CardItem) {
-  const i = batchKeys.value.indexOf(item.key)
-  if (i >= 0) batchKeys.value.splice(i, 1)
-  else batchKeys.value.push(item.key)
-}
-function toggleBatchAll(checked: string | number | boolean) {
-  batchKeys.value = checked ? visibleCards.value.map((it) => it.key) : []
-}
-
-function onBatchMove() {
-  openMoveDialog(batchSelItems.value)
-}
-
-/** 批量分组：选中的视频+分组合并成一个新分组（建在当前层，选中分组挂为其子分组） */
-async function onBatchGroup() {
-  const items = batchSelItems.value
-  if (!items.length) return
-  const box = await ElMessageBox.prompt(
-    `将选中的 ${items.length} 张卡片移入新分组（选中分组将成为其子分组）`,
-    '批量分组',
-    {
-      inputValue: autoGroupName(),
-      inputPattern: /\S+/,
-      inputErrorMessage: '名称不能为空',
-      confirmButtonText: '创建',
-      cancelButtonText: '取消',
-    },
-  ).catch(() => null)
-  if (!box) return
-  const name = box.value.trim()
-  batchBusy.value = true
-  try {
-    const created = await createGroup(name, items.filter((it) => it.type === 'note').map((it) => it.id), activeGroupId.value, 'notes')
-    const failed: string[] = []
-    for (const it of items) {
-      if (it.type === 'group') {
-        try {
-          await moveGroup(it.id, created.id)
-        } catch {
-          failed.push(it.label)
-        }
-      }
-    }
-    if (failed.length) {
-      ElMessage.warning(`分组「${name}」已创建，但 ${failed.length} 个子分组挂载失败：${failed.join('、')}`)
-    } else {
-      ElMessage.success(`已创建分组「${name}」，${items.length} 张卡片已移入`)
-    }
-    exitBatch()
-    expandedIds.value = new Set([...expandedIds.value, created.id])
-    await reloadBoard()
-  } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '创建失败')
-  } finally {
-    batchBusy.value = false
-  }
-}
-
-/** 批量分类：选中视频统一移入某分类（-1/未分类=移出）；「新建分类…」创建后直接移入 */
-async function onBatchCategory(cmd: string | number | object) {
-  const notes = batchSelNotes.value
-  if (!notes.length || batchBusy.value) return
-  let target: number | null
-  if (cmd === '__new') {
-    const box = await ElMessageBox.prompt('输入新分类名称', '新建分类', {
-      inputPattern: /\S+/,
-      inputErrorMessage: '名称不能为空',
-      confirmButtonText: '创建',
-      cancelButtonText: '取消',
-    }).catch(() => null)
-    if (!box) return
-    try {
-      const c = await createCategory(box.value.trim())
-      ElMessage.success('分类已创建')
-      await loadCategories()
-      target = c.id
-    } catch (e) {
-      ElMessage.error(e instanceof Error ? e.message : '创建失败')
-      return
-    }
-  } else {
-    const n = Number(cmd)
-    target = n === -1 ? null : n
-  }
-  const catName = target == null ? '未分类' : categories.value.find((c) => c.id === target)?.name ?? '目标分类'
-  batchBusy.value = true
-  const failed: string[] = []
-  let ok = 0
-  for (const it of notes) {
-    try {
-      await setTaskCategory(it.id, target)
-      ok++
-    } catch {
-      failed.push(it.label)
-    }
-  }
-  await reloadRowsCats()
-  exitBatch()
-  batchBusy.value = false
-  if (failed.length) ElMessage.warning(`已移动 ${ok} 个视频到「${catName}」，${failed.length} 个失败：${failed.join('、')}`)
-  else if (target == null) ElMessage.success(`已将 ${ok} 个视频移出分类`)
-  else ElMessage.success(`已将 ${ok} 个视频移入分类「${catName}」`)
-}
-
-/** 批量解散：选中分组及其子分组全部解散，笔记移出到各自上一层（笔记本身不受影响） */
-async function onBatchDisband() {
-  const gs = batchSelGroups.value
-  if (!gs.length) return
-  const doomed = new Set<number>()
-  for (const it of gs) for (const id of selfAndDescIds(it.id)) doomed.add(id)
-  const noteCount = groups.value.filter((g) => doomed.has(g.id)).reduce((s, g) => s + g.noteCount, 0)
-  try {
-    await ElMessageBox.confirm(
-      `解散选中的 ${gs.length} 个分组（含子分组共 ${doomed.size} 个）？其中 ${noteCount} 篇笔记将移出到上一层，笔记本身不受影响。`,
-      '批量解散',
-      { type: 'warning', confirmButtonText: '解散', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  batchBusy.value = true
-  const failed: string[] = []
-  for (const it of gs) {
-    try {
-      await deleteGroup(it.id, false)
-    } catch {
-      failed.push(it.label)
-    }
-  }
-  if (activeGroupId.value != null && doomed.has(activeGroupId.value)) closeGroup()
-  await reloadBoard()
-  exitBatch()
-  batchBusy.value = false
-  if (failed.length) ElMessage.warning(`已解散 ${gs.length - failed.length} 个分组，${failed.length} 个失败：${failed.join('、')}`)
-  else ElMessage.success(`已解散 ${gs.length} 个分组，笔记已移出到上一层`)
-}
-
-/** 批量删除：选中视频永久删除；选中分组连同全部子分组与组内笔记永久删除（不可恢复） */
-async function onBatchDelete() {
-  const items = batchSelItems.value
-  if (!items.length) return
-  const doomed = new Set<number>()
-  for (const it of items) {
-    if (it.type === 'group') for (const id of selfAndDescIds(it.id)) doomed.add(id)
-  }
-  const noteInGroups = groups.value.filter((g) => doomed.has(g.id)).reduce((s, g) => s + g.noteCount, 0)
-  const nT = items.filter((it) => it.type === 'note').length
-  const nG = items.length - nT
-  try {
-    await ElMessageBox.confirm(
-      `将永久删除选中的 ${nT} 个视频与 ${nG} 个分组（组内连同子分组共 ${noteInGroups} 篇笔记一并删除），删除后不可恢复！`,
-      '批量删除',
-      { type: 'error', confirmButtonText: '永久删除', cancelButtonText: '取消' },
-    )
-  } catch {
-    return
-  }
-  batchBusy.value = true
-  const failed: string[] = []
-  for (const it of items) {
-    try {
-      if (it.type === 'note') await deleteTask(it.id)
-      else await deleteGroup(it.id, true)
-    } catch {
-      failed.push(it.label)
-    }
-  }
-  if (activeGroupId.value != null && doomed.has(activeGroupId.value)) closeGroup()
-  await reloadBoard()
-  exitBatch()
-  batchBusy.value = false
-  if (failed.length) ElMessage.warning(`已删除 ${items.length - failed.length} 项，${failed.length} 项失败：${failed.join('、')}`)
-  else ElMessage.success(`已删除 ${items.length} 项`)
 }
 
 /* ---------- 单卡删除（卡片菜单） ---------- */
 async function onDeleteRow(r: NoteSummaryVO) {
   try {
-    await ElMessageBox.confirm(`删除视频「${r.title || '未命名'}」？其视频、字幕、笔记等文件将一并清理。`, '删除确认', {
+    await ElMessageBox.confirm(tr('learn.a4467802', [r.title || tr('learn.23a9a307')]), tr('learn.b4635e99'), {
       type: 'warning',
-      confirmButtonText: '删除',
-      cancelButtonText: '取消',
+      confirmButtonText: tr('learn.c390ca0b'),
+      cancelButtonText: tr('learn.89b0e4bc'),
     })
   } catch {
     return
   }
   try {
     await deleteTask(r.taskId)
-    ElMessage.success('已删除')
+    ElMessage.success(tr('learn.7420b095'))
     await reloadBoard()
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '删除失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('learn.2f2b9e45'))
   }
 }
 
@@ -1558,9 +818,7 @@ function closeCtxMenu() {
 }
 
 function openCtxMenuAt(item: CardItem, x: number, y: number) {
-  cancelPress()
-  disarm()
-  dragEndedAt = Date.now() // 长按松手弹菜单后可能伴随 click，短暂窗口内抑制卡片打开
+  prepareOpenCardMenu() // 终止按压/武装并记录防误触时间戳
   ctxMenu.item = item
   ctxMenu.x = x
   ctxMenu.y = y
@@ -1570,9 +828,9 @@ function openCtxMenuAt(item: CardItem, x: number, y: number) {
 function onCardContextMenu(e: MouseEvent, item: CardItem) {
   if (!manage.value || batchMode.value) return
   // 触屏长按流程中 Android 会在 ≈500ms（与长按阈值同拍）派发原生 contextmenu——
-  // 此时开菜单会 cancelPress 打断长按链（真机反馈「长按唤起菜单、无法拖动」）；
+  // 此时开菜单会打断长按链（真机反馈「长按唤起菜单、无法拖动」）；
   // 菜单由松手（onPressEnd）统一弹出，这里只压掉原生菜单放行长按链路
-  if (press || pressMenuPending.value || drag) {
+  if (isDragFlowActive()) {
     e.preventDefault()
     return
   }
@@ -1722,7 +980,7 @@ function onCardActivate(item: CardItem, e: MouseEvent) {
     suppressCardClick = false
     return // 触屏：菜单开着时点卡片=只收起菜单，不进入页面
   }
-  if (Date.now() - dragEndedAt < 350) return // 拖动/长按菜单结束后的误触 click
+  if (isDragJustEnded()) return // 拖动/长按菜单结束后的误触 click
   if (batchMode.value) {
     if (isInteractive(e.target)) return
     toggleBatchItem(item)
@@ -1768,8 +1026,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onCtxGlobalClose)
   window.removeEventListener('pointerdown', onWindowPointerDown)
   document.removeEventListener('touchmove', onTouchMove)
-  cancelPress()
-  drag = null
 })
 
 /** 分组加载后校验当前组页仍存在（被删除等情况），否则回顶层 */
@@ -1782,7 +1038,7 @@ watch(groups, (gs) => {
   <div class="view-root" @contextmenu="onBlankContextMenu">
     <div class="topbar">
       <el-button text :icon="Back" @click="goBack">{{ backLabel }}</el-button>
-      <span class="page-title">笔记</span>
+      <span class="page-title">{{ $t('learn.e27869b2') }}</span>
       <div style="flex: 1" />
     </div>
 
@@ -1796,9 +1052,9 @@ watch(groups, (gs) => {
         </div>
         <el-empty
           v-else-if="!rows.length"
-          description="还没有笔记——打开视频进入学习模式，点句子左侧竖三点写笔记或收藏句子"
+          :description="$t('learn.a8fa7f3d')"
         >
-          <el-button type="primary" :icon="Notebook" @click="goBack">去{{ backLabel }}选视频</el-button>
+          <el-button type="primary" :icon="Notebook" @click="goBack">{{ $t('learn.1a27f103') }}{{ backLabel }}{{ $t('learn.4a7f09d7') }}</el-button>
         </el-empty>
 
         <template v-else>
@@ -1806,48 +1062,48 @@ watch(groups, (gs) => {
                全局 .filter-bar 手机端媒体查询自动重排（下拉等分/搜索独占一行） -->
           <div class="filter-bar" style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap">
             <!-- 2026-12-08 设置「显示筛选器」关（默认）：分类/排序下拉不渲染（管理按钮与搜索框保留） -->
-            <el-select v-if="manage && uiPrefs.showFilters" v-model="catFilter" style="width: 116px" placeholder="全部分类">
-              <el-option label="全部分类" value="all" />
-              <el-option :label="`未分类 (${catCountNone})`" value="none" />
+            <el-select v-if="manage && uiPrefs.showFilters" v-model="catFilter" style="width: 116px" :placeholder="$t('learn.30d6580e')">
+              <el-option :label="$t('learn.30d6580e')" value="all" />
+              <el-option :label="$t('learn.12a352ef', [catCountNone])" value="none" />
               <el-option v-for="c in categories" :key="c.id" :label="`${c.name} (${catCount(c.id)})`" :value="c.id" />
             </el-select>
-            <el-select v-if="uiPrefs.showFilters" v-model="sortBy" style="width: 116px" placeholder="排序方式">
-              <el-option label="最近动态" value="recent" />
-              <el-option label="按创建时间" value="created" />
+            <el-select v-if="uiPrefs.showFilters" v-model="sortBy" style="width: 116px" :placeholder="$t('learn.35f6a308')">
+              <el-option :label="$t('learn.e6c9c298')" value="recent" />
+              <el-option :label="$t('learn.b26ce92a')" value="created" />
               <!-- 买家侧名不副实的「自定义排序」改为真「按期号排序」（期号自然升序；无拖拽），
                    全列表无期号时隐藏（避免空排序选项）；员工侧棋盘序+拖拽零改动 -->
-              <el-option v-if="manage || hasIssuedRows" :label="manage ? '自定义排序' : '按期号排序'" value="custom" />
+              <el-option v-if="manage || hasIssuedRows" :label="manage ? $t('learn.2d1e49e9') : $t('learn.5ab987bc')" value="custom" />
             </el-select>
             <!-- 简洁模式：管理入口收进右键/长按菜单（与工作台同口径） -->
-            <el-button v-if="manage && !uiPrefs.compact && !batchMode" :icon="Operation" @click="enterBatch()">批量管理</el-button>
-            <el-button v-if="manage && !uiPrefs.compact" :icon="Folder" @click="groupDialogVisible = true">分组管理</el-button>
-            <el-button v-if="manage && !uiPrefs.compact" :icon="Collection" style="margin-left: 0" @click="catDialogVisible = true">分类管理</el-button>
+            <el-button v-if="manage && !uiPrefs.compact && !batchMode" :icon="Operation" @click="enterBatch()">{{ $t('learn.f61b81b8') }}</el-button>
+            <el-button v-if="manage && !uiPrefs.compact" :icon="Folder" @click="groupDialogVisible = true">{{ $t('learn.876a6638') }}</el-button>
+            <el-button v-if="manage && !uiPrefs.compact" :icon="CollectionTag" style="margin-left: 0" @click="catDialogVisible = true">{{ $t('learn.2905666c') }}</el-button>
             <div style="flex: 1" />
             <el-input
               v-model="searchQuery"
               style="width: 220px"
-              :placeholder="activeGroup ? `在「${activeGroup.name}」内搜索` : '搜索笔记'"
+              :placeholder="activeGroup ? $t('learn.f8b0665c', [activeGroup.name]) : $t('learn.c624b460')"
               :prefix-icon="Search"
               clearable
             />
-            <span v-if="searching" class="muted">匹配 {{ visibleCards.length }} 个视频</span>
-            <span v-else class="muted">共 {{ rows.length }} 个视频</span>
+            <span v-if="searching" class="muted">{{ $t('learn.50a39269') }} {{ visibleCards.length }} {{ $t('learn.c0370db7') }}</span>
+            <span v-else class="muted">{{ $t('learn.108e5d94') }} {{ rows.length }} {{ $t('learn.c0370db7') }}</span>
           </div>
 
           <!-- 拖动模式提示（手机端用短文案；触屏悬而未决=松手弹菜单，自定义排序下移动即转入拖动） -->
           <div v-if="armedKey" class="drag-hint">
-            <template v-if="pressMenuPending">{{ dragAllowed ? '已进入拖动模式：直接拖动卡片调整位置 · 松手打开菜单' : '松手打开菜单' }}</template>
-            <template v-else-if="isNarrow">拖到卡片上建组/入组 · 空白处排序 · 松开完成</template>
-            <template v-else-if="activeGroupId == null">拖动模式：移动「{{ armedLabel }}」——放到其他视频卡上合并建组，放到分组卡上移入分组，分组卡放到分组卡上成为其子分组，放到空白处调整顺序；松开完成</template>
-            <template v-else>拖动模式：移动「{{ armedLabel }}」——视频放到视频上建子分组、放到分组卡上移入该分组；分组卡放到分组卡上成为其子分组；放到空白处调整顺序，拖到顶部标题栏移到上一层；松开完成</template>
+            <template v-if="pressMenuPending">{{ dragAllowed ? $t('learn.ef4fb471') : $t('learn.986dc307') }}</template>
+            <template v-else-if="isNarrow">{{ $t('learn.59ddeb6d') }}</template>
+            <template v-else-if="activeGroupId == null">{{ $t('learn.5e74ed70') }}{{ armedLabel }}{{ $t('learn.c9b7850b') }}</template>
+            <template v-else>{{ $t('learn.5e74ed70') }}{{ armedLabel }}{{ $t('learn.e1c98efb') }}</template>
           </div>
 
           <!-- 组页返回条（也是"移出分组"的拖放区） -->
           <div v-if="activeGroup" class="group-back-bar" :class="{ 'drop-over': overGroupBar }">
-            <el-button :icon="Back" @click="closeGroup">返回全部</el-button>
+            <el-button :icon="Back" @click="closeGroup">{{ $t('learn.e0aa4df7') }}</el-button>
             <el-icon :size="20" color="var(--v2n-accent)"><Folder /></el-icon>
             <span class="group-back-title">{{ activeGroup.name }}</span>
-            <span class="muted">{{ groupNotes.length }} 个有笔记/收藏的视频 · 拖动卡片到这行可移出到上一层</span>
+            <span class="muted">{{ groupNotes.length }} {{ $t('learn.120bccfb') }}</span>
             <div style="flex: 1" />
           </div>
 
@@ -1881,19 +1137,19 @@ watch(groups, (gs) => {
                       {{ groups.find((g) => g.id === item.id)?.name }}
                     </div>
                     <div class="muted" style="margin-top: 4px">
-                      <template v-if="subGroupCountOf(item.id)">{{ subGroupCountOf(item.id) }} 个分组 · </template>{{ visibleCountOf(item.id) }} 篇笔记
+                      <template v-if="subGroupCountOf(item.id)">{{ subGroupCountOf(item.id) }} {{ $t('learn.40a87ed7') }} </template>{{ visibleCountOf(item.id) }} {{ $t('learn.982d3617') }}
                     </div>
                   </div>
                 </div>
                 <div v-if="manage && !uiPrefs.compact && !batchMode" class="card-actions" style="margin-top: auto">
                   <el-button size="small" type="primary" plain @click.stop="openGroup(item.id)">
-                    <el-icon style="margin-right: 2px"><FolderOpened /></el-icon>打开分组
+                    <el-icon style="margin-right: 2px"><FolderOpened /></el-icon>{{ $t('learn.ebb59f45') }}
                   </el-button>
                   <el-button size="small" plain @click.stop="onDisbandGroup(groups.find((g) => g.id === item.id)!)">
-                    <el-icon style="margin-right: 2px"><FolderRemove /></el-icon>解散分组
+                    <el-icon style="margin-right: 2px"><FolderRemove /></el-icon>{{ $t('learn.34b9128b') }}
                   </el-button>
                   <div style="flex: 1" />
-                  <el-button size="small" text @click.stop="onRenameGroup(groups.find((g) => g.id === item.id)!)">重命名</el-button>
+                  <el-button size="small" text @click.stop="onRenameGroup(groups.find((g) => g.id === item.id)!)">{{ $t('learn.93e80936') }}</el-button>
                   <el-button size="small" type="danger" text :icon="Delete" @click.stop="onDeleteGroup(groups.find((g) => g.id === item.id)!)" />
                 </div>
               </div>
@@ -1916,41 +1172,41 @@ watch(groups, (gs) => {
                   <div class="cover">
                     <img
                       v-if="item.row.coverUrl"
-                      :src="item.row.coverUrl"
+                      :src="coverSrcFor(item.row.coverUrl, item.row.taskId)!"
                       referrerpolicy="no-referrer"
                       loading="lazy"
                       alt=""
                       @error="(e: Event) => ((e.target as HTMLImageElement).style.display = 'none')"
                     />
-                    <span v-else class="cover-ph">无封面</span>
+                    <span v-else class="cover-ph">{{ $t('learn.496377e3') }}</span>
                   </div>
                   <div style="flex: 1; min-width: 0">
-                    <div class="task-title" :title="item.row.title || ''">{{ item.row.title || '未命名视频' }}</div>
+                    <div class="task-title" :title="item.row.title || ''">{{ item.row.title || $t('learn.0e3f3274') }}</div>
                     <div class="counts">
-                      <span v-if="item.row.noteCount" class="cnt">{{ item.row.noteCount }} 条笔记</span>
+                      <span v-if="item.row.noteCount" class="cnt">{{ item.row.noteCount }} {{ $t('learn.7d6738f5') }}</span>
                       <span v-if="item.row.noteCount && item.row.favCount" class="dot">·</span>
-                      <span v-if="item.row.favCount" class="cnt fav-cnt">{{ item.row.favCount }} 收藏</span>
+                      <span v-if="item.row.favCount" class="cnt fav-cnt">{{ item.row.favCount }} {{ $t('learn.e71740c6') }}</span>
                       <span v-if="(item.row.noteCount || item.row.favCount) && item.row.hasQuickNote" class="dot">·</span>
-                      <span v-if="item.row.hasQuickNote" class="cnt qn-cnt">随记</span>
+                      <span v-if="item.row.hasQuickNote" class="cnt qn-cnt">{{ $t('learn.fc621766') }}</span>
                     </div>
                     <div class="muted time-line">
-                      最近 {{ item.row.lastNoteAt }}
+                      {{ $t('learn.5b20a407') }} {{ item.row.lastNoteAt }}
                       <template v-if="catNameOf(item.row)"> · {{ catNameOf(item.row) }}</template>
                     </div>
                   </div>
                 </div>
                 <div v-if="manage && !uiPrefs.compact && !batchMode" class="card-actions" style="margin-top: auto">
                   <el-button size="small" type="primary" @click.stop="openNote(item.row.taskId)">
-                    <el-icon style="margin-right: 2px"><Notebook /></el-icon>打开笔记
+                    <el-icon style="margin-right: 2px"><Notebook /></el-icon>{{ $t('learn.7251dbd0') }}
                   </el-button>
                   <div style="flex: 1" />
                   <el-dropdown trigger="click" :persistent="false" @command="(cmd: string | number | object) => onCatCommand(item.row!, cmd)">
-                    <el-button size="small" :icon="Collection">
-                      分类<el-icon style="margin-left: 2px"><ArrowDown /></el-icon>
+                    <el-button size="small" :icon="PriceTag">
+                      {{ $t('learn.53f75366') }}<el-icon style="margin-left: 2px"><ArrowDown /></el-icon>
                     </el-button>
                     <template #dropdown>
                       <el-dropdown-menu>
-                        <el-dropdown-item :command="-1" :class="{ 'is-active-cat': !item.row!.categoryId }">未分类</el-dropdown-item>
+                        <el-dropdown-item :command="-1" :class="{ 'is-active-cat': !item.row!.categoryId }">{{ $t('learn.0171eb83') }}</el-dropdown-item>
                         <el-dropdown-item
                           v-for="c in categories"
                           :key="c.id"
@@ -1960,7 +1216,7 @@ watch(groups, (gs) => {
                         >
                           {{ c.name }}
                         </el-dropdown-item>
-                        <el-dropdown-item command="__new" divided :icon="FolderAdd">新建分类…</el-dropdown-item>
+                        <el-dropdown-item command="__new" divided :icon="FolderAdd">{{ $t('learn.8b40b3cf') }}</el-dropdown-item>
                       </el-dropdown-menu>
                     </template>
                   </el-dropdown>
@@ -1968,12 +1224,12 @@ watch(groups, (gs) => {
               </div>
             </template>
 
-            <el-empty v-if="!visibleCards.length && searching" description="没有匹配的笔记" />
+            <el-empty v-if="!visibleCards.length && searching" :description="$t('learn.c1e394f1')" />
             <el-empty
               v-else-if="!visibleCards.length && activeGroup"
-              description="该分组还没有带笔记/收藏的视频：用卡片菜单「移动到…」把视频移入"
+              :description="$t('learn.62522d02')"
             />
-            <el-empty v-else-if="!visibleCards.length" description="当前筛选下没有笔记" />
+            <el-empty v-else-if="!visibleCards.length" :description="$t('learn.3bde6b32')" />
           </div>
 
           <!-- 批量管理浮动操作条（Esc/「完成」退出）：点卡片勾选，解散仅选中分组时出现 -->
@@ -1984,22 +1240,22 @@ watch(groups, (gs) => {
                 :model-value="batchAllSelected"
                 :indeterminate="batchSomeSelected"
                 @change="toggleBatchAll"
-              >全选</el-checkbox>
-              <span class="batch-count">已选 {{ batchKeys.length }} 项</span>
+              >{{ $t('learn.0990dc3e') }}</el-checkbox>
+              <span class="batch-count">{{ $t('learn.7f304bff') }} {{ batchKeys.length }} {{ $t('learn.5be26478') }}</span>
             </div>
             <div class="batch-actions">
               <el-button size="small" type="primary" :disabled="!batchKeys.length || batchBusy" @click="onBatchMove">
-                <el-icon style="margin-right: 2px"><Position /></el-icon>移动
+                <el-icon style="margin-right: 2px"><Position /></el-icon>{{ $t('learn.b0b6b7c6') }}
               </el-button>
-              <el-button size="small" :disabled="!batchKeys.length || batchBusy" @click="onBatchGroup">分组</el-button>
+              <el-button size="small" :disabled="!batchKeys.length || batchBusy" @click="onBatchGroup">{{ $t('learn.fa461c02') }}</el-button>
               <el-dropdown trigger="click" :persistent="false" @command="onBatchCategory">
                 <el-button size="small" :disabled="!batchSelNotes.length || batchBusy">
-                  <el-icon style="margin-right: 2px"><Collection /></el-icon>分类
+                  <el-icon style="margin-right: 2px"><PriceTag /></el-icon>{{ $t('learn.53f75366') }}
                   <el-icon style="margin-left: 2px"><ArrowDown /></el-icon>
                 </el-button>
                 <template #dropdown>
                   <el-dropdown-menu>
-                    <el-dropdown-item :command="-1" :class="{ 'is-active-cat': batchCommonCat === null }">未分类</el-dropdown-item>
+                    <el-dropdown-item :command="-1" :class="{ 'is-active-cat': batchCommonCat === null }">{{ $t('learn.0171eb83') }}</el-dropdown-item>
                     <el-dropdown-item
                       v-for="c in categories"
                       :key="c.id"
@@ -2009,13 +1265,13 @@ watch(groups, (gs) => {
                     >
                       {{ c.name }}
                     </el-dropdown-item>
-                    <el-dropdown-item command="__new" divided :icon="FolderAdd">新建分类…</el-dropdown-item>
+                    <el-dropdown-item command="__new" divided :icon="FolderAdd">{{ $t('learn.8b40b3cf') }}</el-dropdown-item>
                   </el-dropdown-menu>
                 </template>
               </el-dropdown>
-              <el-button v-if="batchSelGroups.length" size="small" :disabled="batchBusy" @click="onBatchDisband">解散</el-button>
-              <el-button size="small" type="danger" plain :disabled="!batchKeys.length || batchBusy" @click="onBatchDelete">删除</el-button>
-              <el-button size="small" text :disabled="batchBusy" @click="exitBatch">完成</el-button>
+              <el-button v-if="batchSelGroups.length" size="small" :disabled="batchBusy" @click="onBatchDisband">{{ $t('learn.a20c52ba') }}</el-button>
+              <el-button size="small" type="danger" plain :disabled="!batchKeys.length || batchBusy" @click="onBatchDelete">{{ $t('learn.c390ca0b') }}</el-button>
+              <el-button size="small" text :disabled="batchBusy" @click="exitBatch">{{ $t('learn.c01aa56f') }}</el-button>
             </div>
           </div>
         </template>
@@ -2035,35 +1291,35 @@ watch(groups, (gs) => {
       >
         <template v-if="ctxMenu.item.type === 'group'">
           <button class="ctx-item primary" @click="onCtxCmd((it) => openGroup(it.id))">
-            <el-icon><FolderOpened /></el-icon>打开分组
+            <el-icon><FolderOpened /></el-icon>{{ $t('learn.ebb59f45') }}
           </button>
           <button class="ctx-item" @click="onCtxCmd((it) => openMoveDialog([it]))">
-            <el-icon><Position /></el-icon>移动到…
+            <el-icon><Position /></el-icon>{{ $t('learn.f78b79a0') }}
           </button>
           <button class="ctx-item" @click="onCtxCmd((it) => onDisbandGroup(groups.find((g) => g.id === it.id)!))">
-            <el-icon><FolderRemove /></el-icon>解散分组
+            <el-icon><FolderRemove /></el-icon>{{ $t('learn.34b9128b') }}
           </button>
           <button class="ctx-item" @click="onCtxCmd((it) => onRenameGroup(groups.find((g) => g.id === it.id)!))">
-            <el-icon><EditPen /></el-icon>重命名
+            <el-icon><EditPen /></el-icon>{{ $t('learn.93e80936') }}
           </button>
           <button class="ctx-item" @click="onCtxCmd(() => (groupDialogVisible = true))">
-            <el-icon><Folder /></el-icon>分组管理
+            <el-icon><Folder /></el-icon>{{ $t('learn.876a6638') }}
           </button>
           <div class="ctx-sep" />
           <button class="ctx-item" @click="onCtxCmd((it) => enterBatch(it))">
-            <el-icon><Operation /></el-icon>批量管理
+            <el-icon><Operation /></el-icon>{{ $t('learn.f61b81b8') }}
           </button>
           <button class="ctx-item danger" @click="onCtxCmd((it) => onDeleteGroup(groups.find((g) => g.id === it.id)!))">
-            <el-icon><Delete /></el-icon>删除分组
+            <el-icon><Delete /></el-icon>{{ $t('learn.139c98a4') }}
           </button>
         </template>
         <template v-else-if="ctxMenu.item.row">
           <button class="ctx-item primary" @click="onCtxCmd((it) => openNote(it.id))">
-            <el-icon><Notebook /></el-icon>打开笔记
+            <el-icon><Notebook /></el-icon>{{ $t('learn.7251dbd0') }}
           </button>
           <div class="ctx-sep" />
           <button class="ctx-item" @click="onCtxCmd((it) => openMoveDialog([it]))">
-            <el-icon><Position /></el-icon>移动到…
+            <el-icon><Position /></el-icon>{{ $t('learn.f78b79a0') }}
           </button>
           <!-- 笔记分类：悬浮展开全部分类子菜单，当前分类高亮 -->
           <div
@@ -2072,18 +1328,18 @@ watch(groups, (gs) => {
             @mouseleave="scheduleCatSubClose"
             @click.stop="catSub.visible = !catSub.visible"
           >
-            <el-icon><Notebook /></el-icon>笔记分类
+            <el-icon><PriceTag /></el-icon>{{ $t('learn.34a2adf9') }}
             <span class="ctx-arrow">▶</span>
           </div>
           <button class="ctx-item" @click="onCtxCmd(() => (catDialogVisible = true))">
-            <el-icon><Collection /></el-icon>分类管理
+            <el-icon><CollectionTag /></el-icon>{{ $t('learn.2905666c') }}
           </button>
           <div class="ctx-sep" />
           <button class="ctx-item" @click="onCtxCmd((it) => enterBatch(it))">
-            <el-icon><Operation /></el-icon>批量管理
+            <el-icon><Operation /></el-icon>{{ $t('learn.f61b81b8') }}
           </button>
           <button class="ctx-item danger" @click="onCtxCmd((it) => onDeleteRow(it.row!))">
-            <el-icon><Delete /></el-icon>删除
+            <el-icon><Delete /></el-icon>{{ $t('learn.c390ca0b') }}
           </button>
         </template>
       </div>
@@ -2102,7 +1358,7 @@ watch(groups, (gs) => {
           class="ctx-item"
           :class="{ 'is-active': !ctxMenu.item?.row?.categoryId }"
           @click="onCtxCmd((it) => onCatCommand(it.row!, -1))"
-        >未分类</button>
+        >{{ $t('learn.0171eb83') }}</button>
         <button
           v-for="c in categories"
           :key="c.id"
@@ -2112,7 +1368,7 @@ watch(groups, (gs) => {
         >{{ c.name }}</button>
         <div class="ctx-sep" />
         <button class="ctx-item" @click="onCtxCmd((it) => onCatCommand(it.row!, '__new'))">
-          <el-icon><FolderAdd /></el-icon>新建分类…
+          <el-icon><FolderAdd /></el-icon>{{ $t('learn.8b40b3cf') }}
         </button>
       </div>
 
@@ -2127,17 +1383,17 @@ watch(groups, (gs) => {
         @mouseleave="scheduleBlankClose"
       >
         <button class="ctx-item" @click="toggleGroups">
-          <el-icon><Folder /></el-icon>{{ uiPrefs.showGroups ? '取消分组' : '开启分组' }}
+          <el-icon><Folder /></el-icon>{{ uiPrefs.showGroups ? $t('learn.892cadef') : $t('learn.576eae5e') }}
         </button>
         <div class="ctx-sep" />
         <button v-if="!batchMode" class="ctx-item" @click="enterBatch()">
-          <el-icon><Operation /></el-icon>批量管理
+          <el-icon><Operation /></el-icon>{{ $t('learn.f61b81b8') }}
         </button>
         <button v-if="!batchMode" class="ctx-item" @click="closeBlankMenu(); groupDialogVisible = true">
-          <el-icon><Folder /></el-icon>分组管理
+          <el-icon><Folder /></el-icon>{{ $t('learn.876a6638') }}
         </button>
         <button v-if="!batchMode" class="ctx-item" @click="closeBlankMenu(); catDialogVisible = true">
-          <el-icon><Collection /></el-icon>分类管理
+          <el-icon><CollectionTag /></el-icon>{{ $t('learn.2905666c') }}
         </button>
       </div>
     </Teleport>
@@ -2147,27 +1403,27 @@ watch(groups, (gs) => {
       :persistent="false"
       ref="catDlgEl"
       v-model="catDialogVisible"
-      title="分类管理"
+      :title="$t('learn.2905666c')"
       :width="catDlgFull ? '100%' : '460px'"
       :fullscreen="catDlgFull"
       class="wb-cat-dialog"
     >
       <template #header>
-        <span class="el-dialog__title" role="heading" aria-level="2">分类管理</span>
+        <span class="el-dialog__title" role="heading" aria-level="2">{{ $t('learn.2905666c') }}</span>
         <DialogMaxBtn :full="catDlgFull" @toggle="catDlgFull = !catDlgFull" />
       </template>
       <DialogResizeHandles v-if="catDialogVisible && !catDlgFull" @start="catRz.start" />
       <div style="display: flex; gap: 8px; margin-bottom: 14px">
-        <el-input v-model="newCatName" placeholder="新分类名称" maxlength="32" @keyup.enter="onCreateCategoryInline" />
-        <el-button type="primary" :disabled="!newCatName.trim()" @click="onCreateCategoryInline">新建</el-button>
+        <el-input v-model="newCatName" :placeholder="$t('learn.c3b44a09')" maxlength="32" @keyup.enter="onCreateCategoryInline" />
+        <el-button type="primary" :disabled="!newCatName.trim()" @click="onCreateCategoryInline">{{ $t('learn.ecde9212') }}</el-button>
       </div>
-      <el-empty v-if="!categories.length" description="还没有分类" :image-size="60" />
+      <el-empty v-if="!categories.length" :description="$t('learn.41c25324')" :image-size="60" />
       <div v-for="c in categories" :key="c.id" class="cat-row">
         <span class="cat-name">{{ c.name }}</span>
-        <span class="muted" title="该分类在全库的任务总数（含从没写过笔记的视频）；笔记页下拉里的数字只算本页可见的视频">全库 {{ c.taskCount }} 个任务</span>
+        <span class="muted" :title="$t('learn.5908caa6')">{{ $t('learn.ef061d10') }} {{ c.taskCount }} {{ $t('learn.0041063b') }}</span>
         <div style="flex: 1" />
-        <el-button size="small" text @click="onRenameCategory(c)">重命名</el-button>
-        <el-button size="small" type="danger" text @click="onDeleteCategory(c)">删除</el-button>
+        <el-button size="small" text @click="onRenameCategory(c)">{{ $t('learn.93e80936') }}</el-button>
+        <el-button size="small" type="danger" text @click="onDeleteCategory(c)">{{ $t('learn.c390ca0b') }}</el-button>
       </div>
     </el-dialog>
 
@@ -2176,25 +1432,27 @@ watch(groups, (gs) => {
       :persistent="false"
       ref="groupDlgEl"
       v-model="groupDialogVisible"
-      title="分组管理"
+      :title="$t('learn.876a6638')"
       :width="groupDlgFull ? '100%' : '560px'"
       :fullscreen="groupDlgFull"
       class="wb-group-dialog"
     >
       <template #header>
-        <span class="el-dialog__title" role="heading" aria-level="2">分组管理</span>
+        <span class="el-dialog__title" role="heading" aria-level="2">{{ $t('learn.876a6638') }}</span>
         <DialogMaxBtn :full="groupDlgFull" @toggle="groupDlgFull = !groupDlgFull" />
       </template>
       <DialogResizeHandles v-if="groupDialogVisible && !groupDlgFull" @start="groupRz.start" />
-      <div style="display: flex; gap: 8px; margin-bottom: 14px">
+      <div class="gm-create">
         <el-input v-model="newGroupName" :placeholder="newGroupPlaceholder" maxlength="32" @keyup.enter="onCreateGroupInline" />
-        <el-button type="primary" :disabled="!newGroupName.trim()" @click="onCreateGroupInline">新建</el-button>
+        <el-button type="primary" :disabled="!newGroupName.trim()" @click="onCreateGroupInline">{{ $t('learn.ecde9212') }}</el-button>
       </div>
-      <div class="muted" style="margin-bottom: 12px">
-        点分组行选中它（再点一次取消），新建的分组会成为它的子分组；
-        创建时需从对应层勾选至少一张卡片移入；分组与工作台共用同一套数据。
+      <div class="muted gm-help">
+        <span class="gm-help-long">
+          {{ $t('learn.e0f878cb') }}
+        </span>
+        <span class="gm-help-short">{{ $t('learn.35196c77') }}</span>
       </div>
-      <el-empty v-if="!groups.length" description="还没有分组" :image-size="60" />
+      <el-empty v-if="!groups.length" :description="$t('learn.c5ceb06d')" :image-size="60" />
       <div v-else class="gm-tree">
         <div
           v-for="row in groupRows"
@@ -2215,20 +1473,19 @@ watch(groups, (gs) => {
           <span class="gm-name" :title="row.g.name">{{ row.g.name }}</span>
           <span class="gm-count">{{ groupCountLabel(row.g) }}</span>
           <div class="gm-actions" @click.stop>
-            <el-button size="small" text type="primary" @click="openGroup(row.g.id); groupDialogVisible = false">打开</el-button>
-            <el-button size="small" text @click="onDisbandGroup(row.g)">解散</el-button>
-            <el-button size="small" text @click="onRenameGroup(row.g)">重命名</el-button>
-            <el-button size="small" type="danger" text @click="onDeleteGroup(row.g)">删除</el-button>
+            <el-button size="small" text type="primary" @click="openGroup(row.g.id); groupDialogVisible = false">{{ $t('learn.497d196c') }}</el-button>
+            <el-button size="small" text @click="onDisbandGroup(row.g)">{{ $t('learn.a20c52ba') }}</el-button>
+            <el-button size="small" text @click="onRenameGroup(row.g)">{{ $t('learn.93e80936') }}</el-button>
+            <el-button size="small" type="danger" text @click="onDeleteGroup(row.g)">{{ $t('learn.c390ca0b') }}</el-button>
           </div>
         </div>
       </div>
     </el-dialog>
 
     <!-- 新建分组第二步：勾选移入的卡片（至少一张，避免空分组） -->
-    <el-dialog v-model="managePickerVisible" :title="`选择移入「${newGroupName.trim() || '新分组'}」的卡片`" width="480px" append-to-body :persistent="false">
+    <el-dialog v-model="managePickerVisible" :title="$t('learn.8be2279c', [newGroupName.trim() || $t('learn.fe6ef54c')])" width="480px" append-to-body :persistent="false">
       <div class="muted" style="margin-bottom: 10px">
-        从「{{ pickerSourceLabel }}」的 {{ pickerCandidates.length }} 张卡片中勾选（按当前排序排列），
-        创建后按勾选顺序移入{{ selectedManageGroup ? `「${selectedManageGroup.name}」的子分组` : '新顶级分组' }}。
+        {{ $t('learn.7397f97a') }}{{ pickerSourceLabel }}{{ $t('learn.fe798452') }} {{ pickerCandidates.length }} {{ $t('learn.d448107e') }}{{ selectedManageGroup ? $t('learn.ded6c4fa', [selectedManageGroup.name]) : $t('learn.277b35ec') }}{{ $t('common.punct.period') }}
       </div>
       <div class="gm-pick-list">
         <el-checkbox-group v-model="pickerChecked">
@@ -2240,19 +1497,19 @@ watch(groups, (gs) => {
         </el-checkbox-group>
       </div>
       <template #footer>
-        <span class="muted" style="float: left; line-height: 32px">至少勾选一张卡片</span>
-        <el-button @click="managePickerVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="!pickerChecked.length" @click="confirmManageCreate">创建</el-button>
+        <span class="muted" style="float: left; line-height: 32px">{{ $t('learn.eb8fb584') }}</span>
+        <el-button @click="managePickerVisible = false">{{ $t('learn.89b0e4bc') }}</el-button>
+        <el-button type="primary" :disabled="!pickerChecked.length" @click="confirmManageCreate">{{ $t('learn.5bde7b24') }}</el-button>
       </template>
     </el-dialog>
 
     <!-- 移动到…（单卡菜单/批量条共用）：目标=顶层（未分组）或任一深度分组；分组自身/后代不可选（防成环） -->
-    <el-dialog v-model="moveDlg.visible" title="移动到…" width="440px" append-to-body :persistent="false">
+    <el-dialog v-model="moveDlg.visible" :title="$t('learn.f78b79a0')" width="440px" append-to-body :persistent="false">
       <div class="muted" style="margin-bottom: 10px">
         <template v-if="moveDlg.targets.length === 1">
-          移动{{ moveDlg.targets[0].type === 'group' ? '分组' : '视频' }}「{{ moveDlg.targets[0].label }}」到：
+          {{ $t('learn.b0b6b7c6') }}{{ moveDlg.targets[0].type === 'group' ? $t('learn.fa461c02') : $t('learn.f43cd9a9') }}{{ $t('common.punct.lquote') }}{{ moveDlg.targets[0].label }}{{ $t('learn.84a05caf') }}
         </template>
-        <template v-else>移动选中的 {{ moveDlg.targets.length }} 项（视频/分组）到：</template>
+        <template v-else>{{ $t('learn.08471538') }} {{ moveDlg.targets.length }} {{ $t('learn.172105f0') }}</template>
       </div>
       <div class="mv-tree">
         <div
@@ -2261,8 +1518,8 @@ watch(groups, (gs) => {
           @click="pickMoveTarget(null)"
         >
           <span class="mv-icon">🏠</span>
-          <span class="mv-name">顶层（未分组）</span>
-          <span v-if="moveCurrentId === null" class="mv-cur">当前</span>
+          <span class="mv-name">{{ $t('learn.6f74fffb') }}</span>
+          <span v-if="moveCurrentId === null" class="mv-cur">{{ $t('learn.c33d91de') }}</span>
         </div>
         <div
           v-for="row in moveTreeRows"
@@ -2282,12 +1539,12 @@ watch(groups, (gs) => {
           <span class="mv-icon">📁</span>
           <span class="mv-name" :title="row.g.name">{{ row.g.name }}</span>
           <span class="mv-count">{{ groupCountLabel(row.g) }}</span>
-          <span v-if="moveCurrentId === row.g.id" class="mv-cur">当前</span>
+          <span v-if="moveCurrentId === row.g.id" class="mv-cur">{{ $t('learn.c33d91de') }}</span>
         </div>
       </div>
       <template #footer>
-        <el-button @click="moveDlg.visible = false">取消</el-button>
-        <el-button type="primary" :disabled="!moveDlg.picked || batchBusy" @click="confirmMove">移动</el-button>
+        <el-button @click="moveDlg.visible = false">{{ $t('learn.89b0e4bc') }}</el-button>
+        <el-button type="primary" :disabled="!moveDlg.picked || batchBusy" @click="confirmMove">{{ $t('learn.b0b6b7c6') }}</el-button>
       </template>
     </el-dialog>
   </div>

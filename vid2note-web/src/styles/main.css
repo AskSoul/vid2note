@@ -16,7 +16,7 @@
   --v2n-accent: #3a6ff0;
   --v2n-heading: #1a2233;
   --v2n-map-line: #a8b2c6;
-  --v2n-scrollbar: #c3cad6;
+  --v2n-scrollbar: #c3cad6; color-scheme: light;
 }
 html.dark {
   --v2n-bg: #0f1115;
@@ -28,7 +28,7 @@ html.dark {
   --v2n-accent: #5b8cff;
   --v2n-heading: #eef1f7;
   --v2n-map-line: #4a5570;
-  --v2n-scrollbar: #333a4a;
+  --v2n-scrollbar: #333a4a; color-scheme: dark;
 }
 
 html,
@@ -49,6 +49,13 @@ body {
      border-box 抵消 padding 对 height:100% 的撑出 */
   padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
   box-sizing: border-box;
+}
+/* 整页全屏（手机播放器全屏按钮 requestFullscreen(documentElement)）：状态栏已隐藏，
+   Android 浏览器仍会上报 env(safe-area-inset-top)，全局 body 顶部安全区留白会与页面内安全区叠加，
+   导致收起视频后顶部出现空白带；全屏期间去掉 body 顶部留白（html.v2n-page-fs 由 Player onPageFsChange 同步） */
+html:fullscreen body,
+html.v2n-page-fs body {
+  padding-top: 0;
 }
 
 ::-webkit-scrollbar {
@@ -98,11 +105,11 @@ body {
 /* ---------- Markdown 总结排版 ----------
    文字缩放（2026-11-15 设置→常规「文字大小」）：--sum-text-scale 由 SummaryPane 根元素下发（1=默认），
    其他 .summary-prose 使用处（笔记导出预览等）不设该变量=默认大小 */
-.summary-prose {
-  line-height: 1.75;
-  font-size: calc(14px * var(--sum-text-scale, 1));
-  color: var(--v2n-text);
-  word-break: break-word;
+.summary-prose { line-height: 1.75; font-size: calc(14px * var(--sum-text-scale, 1)); color: var(--v2n-text); word-break: break-word; /* h4–h6 多级标题：嵌套写法不新增顶层裸选择器 */
+  & h4, & h5, & h6 { color: var(--v2n-heading); margin: 14px 0 8px; font-weight: 600; line-height: 1.5; }
+  & h4 { font-size: calc(14.5px * var(--sum-text-scale, 1)); }
+  & h5 { font-size: calc(14px * var(--sum-text-scale, 1)); }
+  & h6 { font-size: calc(13px * var(--sum-text-scale, 1)); color: var(--v2n-text-dim); }
 }
 .summary-prose h1,
 .summary-prose h2,
@@ -173,37 +180,6 @@ body {
   stroke: var(--v2n-map-line);
 }
 
-/* ---------- 认证页 ---------- */
-.auth-wrapper {
-  min-height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background:
-    radial-gradient(800px 400px at 20% 0%, rgba(91, 140, 255, 0.12), transparent),
-    var(--v2n-bg);
-}
-.auth-card {
-  width: 400px;
-  padding: 36px 32px;
-  background: var(--v2n-panel);
-  border: 1px solid var(--v2n-border);
-  border-radius: 16px;
-}
-.auth-logo {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  font-size: 22px;
-  font-weight: 700;
-  margin-bottom: 4px;
-  color: var(--v2n-heading);
-}
-.auth-sub {
-  text-align: center;
-  margin-bottom: 24px;
-}
 
 /* ---------- 页面骨架：顶栏固定不滚动，内容区独立滚动（滚动条只出现在顶栏下方） ---------- */
 .view-root {
@@ -1082,17 +1058,6 @@ a.task-title:hover {
 .task-grid {
   align-items: stretch;
 }
-/* 失败原因单行省略（2026-11-05 用户反馈）：原始报错可能是整段 JSON（LLM 429 配额等），多行会把卡片撑高一大截；
-   完整内容悬停 title 查看，重试入口在卡片按钮行 */
-.task-error {
-  color: #f56c6c;
-  font-size: 12px;
-  line-height: 1.5;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* ---------- 工作台：笔记分组（手机应用式拖拽） ---------- */
 .group-card {
   background: linear-gradient(135deg, rgba(58, 111, 240, 0.09), rgba(58, 111, 240, 0.02)), var(--v2n-panel);
@@ -1199,6 +1164,23 @@ html.dark .drag-hint {
 }
 
 /* ---------- 分组管理：文件系统式树 ---------- */
+.gm-create {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+.gm-create .el-input {
+  flex: 1;
+  min-width: 0;
+}
+.gm-help {
+  margin-bottom: 12px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.gm-help-short {
+  display: none;
+}
 .gm-tree {
   max-height: 48vh;
   overflow-y: auto;
@@ -1575,9 +1557,6 @@ html.dark .drag-hint {
   .filter-bar > div {
     order: 4; /* flex:1 占位 div 排最后，避免无 order 默认插队到最前 */
   }
-  .auth-card {
-    width: min(400px, 92vw);
-  }
   /* Element 弹窗兜底：固定像素宽度在窄屏溢出。全屏态（DialogMaxBtn/句笔记/AI 讲解 :fullscreen → .is-fullscreen，
      width:100%）不参与兜底，否则最大化会被压回 92vw */
   .el-dialog:not(.is-fullscreen) {
@@ -1587,8 +1566,11 @@ html.dark .drag-hint {
     margin-top: 6vh;
   }
   .el-message-box {
-    width: 92vw;
-    max-width: 92vw;
+    /* 2026-12-18：宽度必须小于 .el-overlay-message-box 内容宽（100vw - 32px 内边距）。
+       原先 92vw 在 <400px 屏上比内容宽多 0.8~3px → 同行的 ::after 居中占位被挤换行，
+       弹窗贴顶且遮罩产生纵向滚动（手指拖弹窗其实是在滚遮罩）；收窄留 8px 余量恢复居中不可滚 */
+    width: calc(100vw - 40px);
+    max-width: calc(100vw - 40px);
   }
   /* iOS Safari：输入框字号 <16px 聚焦时会自动放大页面造成跳动，窄屏统一提到 16px */
   .el-input__inner,
@@ -1727,6 +1709,13 @@ html {
 .el-overlay:has(.export-pdf-dialog) {
   z-index: 5000 !important;
 }
+/* 确认弹层（ElMessageBox，如 AI 助手「新建聊天」确认）：Element Plus 动态 z-index 从 2000 起，
+   会低于 AI 助手面板 .ai-root（z-index 3000）——弹层被面板/全屏盖住，像点了没反应；
+   与上面全屏对话框同口径抬到 5000，确保始终弹在 AI 面板之上 */
+.el-overlay.is-message-box,
+.el-overlay:has(.el-message-box) {
+  z-index: 5000 !important;
+}
 /* 头部右上角「全屏 + 关闭」两个按钮：标题给按钮让位（默认只给关闭 ✕ 留 32px） */
 .sent-note-dialog .el-dialog__header.show-close,
 .explain-dialog .el-dialog__header.show-close {
@@ -1779,6 +1768,16 @@ html {
 }
 .el-message {
   z-index: 6000 !important;
+  /* 2026-12-22 用户反馈：模型测试长 JSON 错误提示溢出屏幕 → 限宽 + 内容可收缩断行 */
+  max-width: calc(100vw - 24px) !important;
+  box-sizing: border-box;
+}
+.el-message .el-message__content {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  line-height: 1.45;
 }
 
 /* el-alert 内容列可收缩 + 长 token 兜底断行（2026-11-27）：
@@ -2026,5 +2025,153 @@ html {
   }
   .wb-backlog-head .el-button {
     margin-left: auto;
+  }
+}
+
+/* ---------- 手机端分组管理弹窗优化（2026-12-18）----------
+   原问题：92vw 窄弹窗 + 单行四按钮把名称挤成 2~3 字；说明占 4 行；列表 48vh 偏小。
+   改为近全屏卡片弹窗（列表区内部滚动，输入/说明固定顶部）+ 树行两行卡片
+   （上行：展开箭头/图标/两行名称/计数；下行：操作按钮右对齐，不再挤名称）。 */
+@media (max-width: 768px) {
+  .wb-group-dialog.el-dialog:not(.is-fullscreen) {
+    width: calc(100vw - 16px) !important;
+    max-width: calc(100vw - 16px) !important;
+    margin: 8px auto !important;
+    padding: 0;
+    max-height: calc(100vh - 16px);
+    max-height: calc(100dvh - 16px);
+    border-radius: 16px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .wb-group-dialog.el-dialog:not(.is-fullscreen) .el-dialog__header {
+    flex: none;
+    margin: 0;
+    padding: 14px 48px 10px 16px;
+  }
+  .wb-group-dialog .el-dialog__title {
+    font-size: 17px;
+    font-weight: 600;
+  }
+  .wb-group-dialog .dlg-max,
+  .wb-group-dialog .dlg-rz-root {
+    display: none !important; /* 手机端弹窗已近全屏铺满，隐藏最大化/拖边调尺寸热区（组件 scoped 样式同权靠后，需 !important） */
+  }
+  .wb-group-dialog.el-dialog:not(.is-fullscreen) .el-dialog__body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding: 0 14px 14px;
+  }
+  .wb-group-dialog .gm-create {
+    flex: none;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+  .wb-group-dialog .gm-create .el-button {
+    flex: none;
+    padding: 8px 14px;
+  }
+  .wb-group-dialog .gm-help {
+    flex: none;
+    margin-bottom: 8px;
+    font-size: 11.5px;
+    line-height: 1.5;
+  }
+  .wb-group-dialog .gm-help-long {
+    display: none;
+  }
+  .wb-group-dialog .gm-help-short {
+    display: inline;
+  }
+  .wb-group-dialog .el-dialog__body > .el-empty {
+    flex: 1;
+  }
+  .wb-group-dialog.el-dialog:not(.is-fullscreen) .gm-tree {
+    flex: 1;
+    min-height: 0;
+    max-height: none;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    overflow-y: auto;
+    padding: 2px 2px 4px;
+  }
+  .wb-group-dialog:not(.is-fullscreen) .gm-row {
+    flex: none;
+    flex-wrap: wrap;
+    row-gap: 2px;
+    padding: 10px 8px 6px 4px; /* 左侧 4px 起底，层级缩进由内联 padding-left 覆盖 */
+    border: 1px solid var(--v2n-border, #d9dee8);
+    border-radius: 12px;
+    background: var(--v2n-panel-2, #eef1f7);
+    cursor: pointer;
+  }
+  .wb-group-dialog:not(.is-fullscreen) .gm-row.is-selected {
+    background: color-mix(in srgb, var(--v2n-accent, #3a6ff0) 12%, var(--v2n-panel, #ffffff));
+    border-color: color-mix(in srgb, var(--v2n-accent, #3a6ff0) 55%, var(--v2n-border, #d9dee8));
+    box-shadow: inset 3px 0 0 var(--v2n-accent, #3a6ff0);
+  }
+  .wb-group-dialog:not(.is-fullscreen) .gm-row .gm-arrow {
+    width: 22px;
+    height: 30px;
+  }
+  .wb-group-dialog:not(.is-fullscreen) .gm-row .gm-arrow .el-icon {
+    font-size: 15px;
+  }
+  .wb-group-dialog:not(.is-fullscreen) .gm-row .gm-icon {
+    font-size: 16px;
+    line-height: 1;
+  }
+  .wb-group-dialog:not(.is-fullscreen) .gm-row .gm-name {
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 14px;
+    font-weight: 600;
+    line-height: 1.4;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    word-break: break-word;
+  }
+  .wb-group-dialog:not(.is-fullscreen) .gm-row .gm-count {
+    display: inline-block;
+    flex: none;
+    margin-left: auto;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: var(--v2n-panel, #ffffff);
+    color: var(--v2n-text-dim, #8b93a5);
+    font-size: 10.5px;
+    line-height: 1.6;
+    white-space: nowrap;
+  }
+  .wb-group-dialog:not(.is-fullscreen) .gm-row .gm-actions {
+    flex: 0 0 100%;
+    width: 100%;
+    margin-left: 0;
+    margin-top: 2px;
+    justify-content: flex-end;
+    gap: 2px;
+    padding-top: 4px;
+    border-top: 1px dashed color-mix(in srgb, var(--v2n-border, #d9dee8) 70%, transparent);
+  }
+  .wb-group-dialog:not(.is-fullscreen) .gm-row .gm-actions .el-button {
+    margin-left: 0;
+    height: 32px;
+    padding: 4px 10px;
+    font-size: 12.5px;
+  }
+  /* 新建分组第二步（移入卡片选择）手机端：加大勾选行触控面积、长名称换行 */
+  .gm-pick-row .el-checkbox {
+    height: 40px;
+  }
+  .gm-pick-label {
+    white-space: normal;
+    word-break: break-word;
   }
 }

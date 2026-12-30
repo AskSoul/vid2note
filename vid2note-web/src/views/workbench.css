@@ -1,0 +1,47 @@
+/* 工作台首屏任务骨架：无会话缓存时占位，避免直接闪「共 0 个任务 / 还没有任务」空态 */
+.task-skeleton-card {
+  background: var(--v2n-panel);
+  border: 1px solid var(--v2n-border);
+  border-radius: 12px;
+  padding: 14px 16px;
+  min-height: 132px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: none;
+}
+
+.task-skeleton-line {
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, var(--v2n-border) 25%, rgba(128, 128, 128, 0.18) 50%, var(--v2n-border) 75%);
+  background-size: 200% 100%;
+  animation: wb-skeleton-shimmer 1.2s linear infinite;
+}
+
+.task-skeleton-line.short {
+  width: 40%;
+}
+
+.task-skeleton-line.mid {
+  width: 62%;
+}
+
+.task-skeleton-line.long {
+  width: 88%;
+}
+
+@keyframes wb-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-skeleton-line {
+    animation: none;
+  }
+}

@@ -461,7 +461,7 @@ public class BilibiliClient {
     private static String hostOf(String url) {
         try {
             return URI.create(url).getHost();
-        } catch (Exception e) {
+        } catch (Exception e) { log.debug("解析视频 URL Host 失败: {}", e.getClass().getSimpleName());
             return "?";
         }
     }
@@ -671,7 +671,7 @@ public class BilibiliClient {
     }
 
     /** GET B 站信封 JSON（code/data/message），code!=0 抛业务异常；WAF 412/403 时轮换头部画像重试 */
-    private JsonNode apiGet(String url, String cookie, String what) {
+    JsonNode apiGet(String url, String cookie, String what) {
         BizException waf = null;
         for (int i = 0; i < HEADER_PROFILES.length; i++) {
             JsonNode root;

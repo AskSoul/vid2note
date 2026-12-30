@@ -11,7 +11,7 @@ import type {
   TaskVO,
 } from './types'
 
-/** templateId：0/缺省=默认五段模板，-1=灵活总结，>0=自定义模板 id；groupId=直接创建到该分组内；
+/** templateId：0/缺省=标准总结，-1=灵活总结，>0=自定义模板 id；groupId=直接创建到该分组内；
  *  subLang=字幕轨语言偏好（2026-11-16 B 站英文素材选轨）：素材批量创建传 'en'（无 en 轨走语音转写），个人创建不传=auto 现行为 */
 export const createTask = (url: string, templateId?: number, groupId?: number | null, subLang?: string) => {
   const body: { url: string; templateId?: number; groupId?: number; subLang?: string } = { url }
@@ -27,33 +27,17 @@ export const listTasks = (params: {
   categoryId?: number
   archived?: boolean
   authorId?: string
-  /** 2026-12-06 设置「工作台显示订阅创作者的任务」（默认关=隐藏）：true 时排除订阅创作者的任务。
-   *  纯显示过滤，不影响分组/分类/归档数据。 */
-  excludeSubscribedCreators?: boolean
+  /** 2026-12-26 任务来源过滤：工作台普通列表传 manual（只显示普通任务）；频道模式/笔记页不传 */
+  taskOrigin?: string
   page: number
   size: number
 }) => http.get<PageVO<TaskVO>>('/tasks', { params })
 
 /** 分类下拉计数（2026-12-04 #48）：按当前视图条件聚合、忽略 categoryId 自身；none=未分类。
- *  authorId（2026-12-08）：频道页传订阅创作者 ID，计数只统计该创作者的任务。 */
-export const fetchCategoryCounts = (params: { status?: string; archived?: boolean; platforms?: string; authorId?: string; excludeSubscribedCreators?: boolean }) =>
+ *  authorId（2026-12-08）：频道页传订阅创作者 ID，计数只统计该创作者的任务。
+ *  taskOrigin（2026-12-26）：工作台普通列表传 manual，与列表同口径。 */
+export const fetchCategoryCounts = (params: { status?: string; archived?: boolean; platforms?: string; authorId?: string; taskOrigin?: string }) =>
   http.get<{ counts: Record<string, number>; none: number; total: number }>('/tasks/category-counts', { params })
-
-/** 存量任务回填「视频发布时间」（2026-12-08）：设置「卡片时间」默认显示发布时间，
- *  老任务（2026-12-04 前）没采集 → 按平台 probe 补。
- *  **异步**（每条 probe ≈5s，同步会让用户干等）：POST 立即返回计划条数，
- *  之后轮询同路径 GET 拿 running/done/failed。 */
-export interface PubBackfillState {
-  running: boolean
-  done: number
-  failed: number
-  total: number
-  finishedAt: string | null
-}
-export const startBackfillPublishedAt = (limit = 20) =>
-  http.post<PubBackfillState>('/tasks/published-at/backfill', null, { params: { limit } })
-export const getBackfillPublishedAtStatus = () =>
-  http.get<PubBackfillState>('/tasks/published-at/backfill')
 
 /** 难度 AI 精判（#16B 2026-11-17，admin 端点人工触发）：四维判读，结果落库并返回 */
 export const levelAiJudge = (id: number) =>
@@ -178,8 +162,8 @@ export const takePrefetchedNote = (id: number): Promise<NoteVO> | null => {
 
 export const retryTask = (id: number) => http.post<TaskVO>(`/tasks/${id}/retry`)
 
-/** 重新生成产物：transcript=强制语音识别重转（总结/导图联动）；summary=重出总结（导图联动）；mindmap=本地重解析；
- * templateId 可选换总结模板（0=默认，-1=灵活总结，>0=自定义；缺省=沿用任务当前模板） */
+/** 重新生成产物（2026-12-28 三产物解耦：只重建被选中的目标，不再自动级联下游）：transcript=强制语音识别重转（可显式关联 summary/mindmap）；summary=重出总结（可显式关联 mindmap）；mindmap=按当前总结调 LLM 生成；
+ * templateId 可选换总结模板（0=标准总结，-1=灵活总结，>0=自定义；缺省=沿用任务当前模板） */
 /** 字幕 PDF 矢量生成（批量打包用）：payload=前端按导出预览同口径组装的总结数据，后端 openhtmltopdf 渲染矢量 PDF */
 export const buildTaskPdf = (id: number, payload: Record<string, unknown>) =>
   http.post<Blob>(`/tasks/${id}/pdf`, payload, { responseType: 'blob' })
@@ -198,9 +182,43 @@ export const getTaskHistory = (id: number) => http.get<ArtifactHistoryVO[]>(`/ta
 export const getTaskHistoryContent = (id: number, hid: number) =>
   http.get<HistoryContentVO>(`/tasks/${id}/history/${hid}/content`)
 
-/** 总结编辑保存：整篇覆盖 summary.md 并本地重解析导图（返回新导图树，前端即时同步，不走 LLM） */
-export const saveTaskSummary = (id: number, md: string) =>
-  http.put<SummarySavedVO>(`/tasks/${id}/summary`, { md })
+/** 总结编辑保存：整篇覆盖 summary.md（不自动重建导图；返回现有导图 + revision + mapStale 待更新标记） */
+export const saveTaskSummary = (
+  id: number,
+  md: string,
+  opts?: { snapshot?: boolean; baseRevision?: string | null },
+) =>
+  http.put<SummarySavedVO>(`/tasks/${id}/summary`, {
+    md,
+    snapshot: opts?.snapshot,
+    baseRevision: opts?.baseRevision,
+  })
+
+/** 翻译总结/导图为指定第一/第二语言码（同语言有效缓存不重复请求；目标==源语言后端直接返回状态） */
+export const translateTaskSummary = (id: number, lang: string) =>
+  http.post<import('./types').TranslationState>(`/tasks/${id}/summary/translate`, { lang })
+
+export const translateTaskMap = (id: number, lang: string) =>
+  http.post<import('./types').TranslationState>(`/tasks/${id}/map/translate`, { lang })
+
+/** 保存总结译文编辑（lang 定位译文版本；自动保存 + baseRevision 冲突保护） */
+export const saveTaskSummaryTranslation = (
+  id: number,
+  md: string,
+  opts?: { baseRevision?: string | null; lang?: string | null },
+) =>
+  http.put<import('./types').TranslationState>(`/tasks/${id}/summary/translation`, {
+    md,
+    baseRevision: opts?.baseRevision,
+    lang: opts?.lang ?? undefined,
+  })
+
+/** 同步总结原文/译文（lang 定位译文版本）：side 缺省自动（单侧改动增量同步 / 两侧都改冲突返回 conflict=true） */
+export const syncTaskSummaryTranslation = (id: number, side?: 'source' | 'translation', lang?: string | null) =>
+  http.post<import('./types').SummarySyncResult>(
+    `/tasks/${id}/summary/translation/sync`,
+    { ...(side ? { side } : {}), ...(lang ? { lang } : {}) },
+  )
 
 export const deleteTask = (id: number) => http.delete<void>(`/tasks/${id}`)
 

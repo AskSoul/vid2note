@@ -20,8 +20,10 @@ public record TaskVO(
         Long categoryId,
         Long groupId,
         Integer boardOrder,
-        /** 总结模板：null=默认五段模板，-1=灵活总结，>0=自定义模板 id */
+        /** 总结模板：null=标准总结，-1=灵活总结，>0=自定义模板 id */
         Long templateId,
+        /** #93：单任务级「不要总结」（true=跳过 AI 总结与导图，保留文稿/词汇） */
+        Boolean skipSummary,
         /** CEFR 难度等级 A1~C2（素材难度分级，docs/07；null=非英文/未评估/样本不足） */
         String langLevel,
         /** 素材语言（2026-12-06 工作台语言筛选）：zh/en/ja/ko（LevelService 定级时 detectLang 检测并落库）；
@@ -50,6 +52,12 @@ public record TaskVO(
         /** 难度指标原始 JSON（#16 C 组展示层 2026-12-08）：含 wpm/avgSent/fillerPct/durationMin/bands 等，
          *  前端据此算「词汇 / 语速 / 听力」三个子维度星级（"词简单听感难"可见）。null=未定级。 */
         String levelMetrics,
+        /** 任务来源（2026-12-26）：manual=工作台普通任务 / channel=频道订阅生成 / collection=合集订阅生成 */
+        String taskOrigin,
         LocalDateTime createdAt,
-        LocalDateTime updatedAt) {
+        LocalDateTime updatedAt,
+        /** 是否已有文稿/总结/导图产物（2026-12-28：有字幕即可打开笔记；「继续」快捷操作判定） */
+        boolean hasCues,
+        boolean hasSummary,
+        boolean hasMap) {
 }

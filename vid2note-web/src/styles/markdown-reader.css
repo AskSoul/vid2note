@@ -1,0 +1,106 @@
+/* 阅读模式（随记 / 总结）v-html 生成 DOM 的交互与排版补充。
+   全部选择器以 body 开头并限定 .md-reader / .md-fold-section，满足全局样式根作用域门禁。 */
+
+body .md-reader .md-fold-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  margin: 0 0 0 -18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--v2n-text-dim, #6b7386);
+  font-size: inherit;
+  vertical-align: middle;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+body h1:hover > .md-fold-toggle,
+body h2:hover > .md-fold-toggle,
+body h3:hover > .md-fold-toggle,
+body h4:hover > .md-fold-toggle,
+body h5:hover > .md-fold-toggle,
+body h6:hover > .md-fold-toggle,
+body .md-fold-toggle:focus-visible,
+body h1.heading-tap-open > .md-fold-toggle,
+body h2.heading-tap-open > .md-fold-toggle,
+body h3.heading-tap-open > .md-fold-toggle,
+body h4.heading-tap-open > .md-fold-toggle,
+body h5.heading-tap-open > .md-fold-toggle,
+body h6.heading-tap-open > .md-fold-toggle {
+  opacity: 1;
+  pointer-events: auto;
+}
+body .md-reader .md-fold-toggle::before {
+  content: '';
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 6px solid currentColor;
+  transition: transform 0.15s ease;
+}
+body .md-reader .md-fold-toggle.is-collapsed::before {
+  transform: rotate(-90deg);
+}
+body .md-reader .md-fold-toggle:hover {
+  color: var(--v2n-accent, #3a6ff0);
+  background: var(--v2n-panel-2, #eef1f7);
+}
+body .md-reader .md-fold-toggle[hidden] {
+  display: none;
+}
+body .md-fold-section.is-collapsed > .md-fold-body {
+  display: none;
+}
+/* 视频笔记页：目录跳转时为吸顶工具行留出偏移 */
+body .quick-box .md-fold-section {
+  scroll-margin-top: 88px;
+}
+
+/* 任务列表：去掉 li 圆点，checkbox 对齐列表符位置；普通列表不受影响 */
+body .md-reader .task-list-item {
+  list-style: none;
+}
+body .md-reader .task-list-checkbox {
+  width: 15px;
+  height: 15px;
+  margin: 0 6px 0 -1.25em;
+  vertical-align: -2px;
+  accent-color: var(--v2n-accent, #3a6ff0);
+  cursor: pointer;
+}
+body .md-reader .task-list-checkbox:disabled {
+  cursor: default;
+  opacity: 0.85;
+}
+
+/* 图片与表格基础适配：避免长图/宽表撑破面板 */
+body .md-reader img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 4px;
+}
+body .md-reader table {
+  display: block;
+  max-width: 100%;
+  margin: 8px 0;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+body .md-reader th,
+body .md-reader td {
+  padding: 5px 10px;
+  border: 1px solid var(--v2n-border, #d9dee8);
+  text-align: left;
+  white-space: nowrap;
+}
+body .md-reader th {
+  background: var(--v2n-panel-2, #eef1f7);
+  font-weight: 600;
+}

@@ -3,6 +3,7 @@ package com.vid2note.asr;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vid2note.common.exception.BizException;
+import com.vid2note.common.util.RetrySupport;
 import com.vid2note.config.AppProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -134,7 +135,7 @@ public class BailianAsrClient {
             return new CloudAsrClient.TestResult(false, System.currentTimeMillis() - start,
                     "HTTP " + e.getStatusCode().value() + ": "
                             + httpMessage(e.getStatusCode().value(), e.getResponseBodyAsString()));
-        } catch (Exception e) {
+        } catch (Exception e) { /* 失败已通过 TestResult 返回错误信息 */
             return new CloudAsrClient.TestResult(false, System.currentTimeMillis() - start, rootMessage(e));
         }
     }
@@ -185,16 +186,16 @@ public class BailianAsrClient {
                 }
                 if (e.getStatusCode().is5xxServerError() || e.getStatusCode().value() == 429) {
                     last = e;
-                    sleep(1200L * (attempt + 1));
+                    sleep(RetrySupport.linearDelayMs(attempt + 1, 1200L));
                     continue;
                 }
                 throw new BizException("百炼识别失败(HTTP " + e.getStatusCode().value() + "): "
                         + httpMessage(e.getStatusCode().value(), body));
             } catch (BizException e) {
                 throw e;
-            } catch (Exception e) {
+            } catch (Exception e) { /* 记录异常并在外层重试 */
                 last = new BizException("百炼识别调用失败: " + rootMessage(e));
-                sleep(800L * (attempt + 1));
+                sleep(RetrySupport.linearDelayMs(attempt + 1, 800L));
             }
         }
         throw last == null ? new BizException("百炼识别失败") : last;

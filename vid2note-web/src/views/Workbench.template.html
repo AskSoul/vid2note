@@ -1,0 +1,869 @@
+  <div class="view-root v2n-no-select" @contextmenu="onBlankContextMenu">
+    <FirstRunGuide />
+    <WorkbenchTopbar
+      :channel-mode="channelMode"
+      :channel-name="channelName"
+      :channel-platform="channelPlatform"
+      :platform-label="channelPlatform ? (PLATFORM_LABELS[channelPlatform] || channelPlatform) : ''"
+      :follow-badge-count="followBadgeCount"
+      :show-follow-badge="uiPrefs.showFollowBadge"
+      :is-touch="isTouch"
+      :account-name="auth.user?.nickname || auth.user?.accountId || auth.user?.email || ''"
+      @back-channel="goChanBack"
+      @go-workbench="router.push('/workbench')"
+      @go-history="router.push(withBack('/history', route.fullPath))"
+      @go-following="router.push(withBack('/following', route.fullPath))"
+      @go-drive="router.push(withBack('/drive', route.fullPath))"
+      @account-command="onAccountCmd"
+    />
+
+    <div ref="pageScrollEl" class="page-scroll hide-scrollbar">
+      <div class="page">
+      <!-- 创建入口（频道模式隐藏：任务是订阅流程产出，不在频道页建） -->
+      <div v-if="!channelMode" class="panel" style="margin-bottom: 18px">
+        <div class="create-row">
+          <el-input
+            v-model="urlInput"
+            size="large"
+            :placeholder="urlPlaceholder"
+            :prefix-icon="Link"
+            clearable
+            @click="onUrlInputClick"
+            @paste="onUrlInputPaste"
+            @keyup.enter="onCreate"
+          />
+          <TemplateSelect v-model="templateId" />
+          <el-button type="primary" size="large" :loading="creating" @click="onCreate">{{ $t('workbench.e106489f') }}</el-button>
+          <el-button size="large" :icon="Upload" @click="uploadVisible = true">{{ $t('workbench.10dfb909') }}</el-button>
+        </div>
+      </div>
+
+      <!-- 状态筛选（单选下拉；平台多选 2026-12-14 迁入「筛选」弹层）+ 分类/排序 + 分组/分类管理居左；搜索框+计数居右 -->
+      <div class="filter-bar" style="display: flex; align-items: center; gap: 8px; margin-bottom: 14px; flex-wrap: wrap">
+        <!-- #13 三视图切换（最左）：列表/卡片/图文，uiPrefs.workbenchView 持久化 -->
+        <div class="view-switch" role="group" :aria-label="$t('workbench.de80a6cb')">
+          <button type="button" :class="{ on: uiPrefs.workbenchView === 'list' }" :title="$t('workbench.4431bfaa')" @click="uiPrefs.workbenchView = 'list'">
+            <el-icon :size="14"><List /></el-icon>
+          </button>
+          <button type="button" :class="{ on: uiPrefs.workbenchView === 'card' }" :title="$t('workbench.ab41f776')" @click="uiPrefs.workbenchView = 'card'">
+            <el-icon :size="14"><Grid /></el-icon>
+          </button>
+          <button type="button" :class="{ on: uiPrefs.workbenchView === 'gallery' }" :title="$t('workbench.564f73d3')" @click="uiPrefs.workbenchView = 'gallery'">
+            <el-icon :size="14"><Postcard /></el-icon>
+          </button>
+        </div>
+        <el-dropdown v-if="uiPrefs.showFilters" ref="statusDd" trigger="click" :hide-on-click="false" placement="bottom-start" popper-class="wb-filter-dd" @visible-change="(v) => { statusDdOpen = v; if (v) nextTick(initWbKbd); else wbKbdIdx = -1 }">
+          <!-- 触发器复用 el-select 的 DOM 结构与类名（2026-11-19 用户反馈：button≠div 观感有别）——
+               el-select__wrapper/selection/selected-item/caret 全套 EP 类=样式天然同源随主题走；
+               展开态用 EP 的 is-focused=聚焦环同款；键盘导航见 onWbFilterKeydown（关闭态 Enter/Space 开、展开态全键位导航） -->
+          <div
+            class="el-select__wrapper wb-filter-trigger"
+            :class="{ 'is-focused': statusDdOpen }"
+            role="button"
+            tabindex="0"
+            :title="filterLabel"
+            :aria-label="$t('workbench.8143aeb9')"
+            @keydown="onWbTriggerKeydown"
+          >
+            <span class="el-select__selection">
+              <span class="el-select__selected-item el-select__placeholder wb-filter-text">{{ filterLabel }}</span>
+            </span>
+            <el-icon class="el-select__caret wb-filter-arrow" :class="{ open: statusDdOpen }"><ArrowDown /></el-icon>
+          </div>
+          <template #dropdown>
+            <div class="wb-filter-menu">
+              <button
+                v-for="f in filters"
+                :key="f.key"
+                class="wb-filter-item"
+                :class="{ active: statusFilter === f.key }"
+                @click="pickStatus(f.key)"
+              >{{ f.label }}</button>
+              <!-- 2026-12-14：平台多选已迁入搜索框左侧「筛选」弹层（LevelFilterPop 平台列 + 全选/取消全选），
+                   状态下拉回归纯状态单选（频道模式无需任何特殊处理） -->
+            </div>
+          </template>
+        </el-dropdown>
+        <el-select v-if="uiPrefs.showFilters" v-model="catFilter" class="wb-cat-select" style="width: 116px" :placeholder="$t('workbench.bafd6a08')" @change="refresh">
+          <!-- 需求 2026-12-05：数量显示受设置→常规「分类显示卡片数量」开关控制（默认关=只显示分类名） -->
+          <el-option :label="$t('workbench.bafd6a08')" value="all" />
+          <el-option :label="uiPrefs.catCounts ? $t('workbench.202f06d7', [catCountNone]) : $t('workbench.81d2983b')" value="none" />
+          <el-option v-for="c in categories" :key="c.id" :label="uiPrefs.catCounts ? `${c.name} (${catCounts[c.id] ?? 0})` : c.name" :value="c.id" />
+        </el-select>
+        <!-- 2026-12-07 用户拍板：频道模式整个排序控件隐藏，任务卡固定按创建时间倒序（见 effectiveSortBy）
+             2026-12-08：设置「显示筛选器」关时排序控件同样隐藏（属于筛选项） -->
+        <el-select v-if="uiPrefs.showFilters && !channelMode" v-model="sortBy" style="width: 116px" class="wb-sort-select" :placeholder="$t('workbench.1baacbf6')">
+          <el-option :label="$t('workbench.72a33533')" value="custom" />
+          <!-- 2026-12-08：排序键跟随「卡片时间」设置（发布时间/创建时间），选项文案随之变化，避免「按创建时间」却按发布时间排 -->
+          <el-option :label="effectiveCardTimeMode === 'published' ? $t('workbench.9f5416c7') : $t('workbench.cfb715ce')" value="time" />
+        </el-select>
+        <!-- 简洁模式：分组/分类管理收进分组卡/笔记卡右键菜单，工具行不再放按钮；
+             频道模式隐藏「分组管理」（分组无创作者维度）但保留「分类管理」（分类是有用的） -->
+        <el-button v-if="!uiPrefs.compact && !channelMode" :icon="Folder" @click="groupDialogVisible = true">{{ $t('workbench.c6456724') }}</el-button>
+        <el-button v-if="!uiPrefs.compact" :icon="CollectionTag" :style="channelMode ? 'margin-left: 0' : ''" @click="catDialogVisible = true">{{ $t('workbench.c2bf2c00') }}</el-button>
+        <div class="bar-spacer" style="flex: 1" />
+        <!-- 筛选弹层（2026-11-17 用户需求：移到搜索框左侧；2026-12-14 加平台列与全选/取消全选，去掉可商用行；
+             语言/难度/时长基数=状态+平台过滤后，平台列基数=仅状态过滤后）
+             2026-12-08：设置「显示筛选器」关时整个筛选入口隐藏（属筛选项） -->
+        <LevelFilterPop
+          v-if="uiPrefs.showFilters"
+          v-model:level="levelFilter"
+          v-model:dur="durFilter"
+          v-model:lang="langFilter"
+          v-model:platforms="platformFilter"
+          show-lang
+          :show-platform="!channelMode"
+          :counts="levelCounts"
+        />
+        <el-input
+          v-model="searchQuery"
+          style="width: 220px"
+          :placeholder="activeGroup ? $t('workbench.60f0ca8c', [activeGroup.name]) : $t('workbench.76380e81')"
+          :prefix-icon="Search"
+          clearable
+        />
+        <span v-if="!tasksLoaded" class="muted">{{ tasksLoadError ? $t('workbench.4228ca03') : $t('workbench.af333eac') }}</span>
+        <span v-else-if="searching" class="muted">
+          {{ $t('workbench.d5e385e3') }} {{ searchMatchNotes }} {{ $t('workbench.e75b6fc1') }}
+          <template v-if="listTruncated">{{ $t('workbench.61247e25') }} {{ TASK_MAX_PAGES * TASK_PAGE_SIZE }} {{ $t('workbench.e5320870') }}</template>
+        </span>
+        <span v-else class="muted">
+          <!-- 2026-11-21 用户需求：总数跟随筛选（状态/平台/难度/语言/时长全部过滤后的命中数，与卡片实际显示一致；搜索态另有「匹配 N 篇」分支） -->
+          {{ $t('workbench.ce5555dc') }} {{ shownTasks.length }} {{ $t('workbench.e5c703f2') }}
+          <template v-if="listTruncated">{{ $t('workbench.e636265b') }} {{ TASK_MAX_PAGES * TASK_PAGE_SIZE }} {{ $t('workbench.e5320870') }}</template>
+        </span>
+      </div>
+
+      <!-- 组页返回条（也是"移出分组"的拖放区） -->
+      <div v-if="activeGroup" class="group-back-bar" :class="{ 'drop-over': overGroupBar }">
+        <el-button :icon="Back" @click="closeGroup">{{ $t('workbench.c5fa0f9d') }}</el-button>
+        <el-icon :size="20" color="var(--v2n-accent)"><Folder /></el-icon>
+        <span class="group-back-title">{{ activeGroup.name }}</span>
+        <span class="muted">{{ groupTasks.length }} {{ $t('workbench.8feac2f0') }}</span>
+        <div style="flex: 1" />
+      </div>
+
+      <!-- 拖动模式提示（手机端用短文案，避免长文案在窄屏糊成大块） -->
+      <!-- 拖动提示（设置→常规「拖动提示」可关，2026-11-18 用户需求） -->
+      <div v-if="armedKey && uiPrefs.dragHint" class="drag-hint">
+        <!-- 显示落点胶囊时不再叠静态文案（2026-11-19 用户反馈手机端提示爆大：两段内容换行+系统字体缩放
+             会把胶囊撑成大方块；单内容单行小胶囊，宽高双钳制，字体放大/页面缩放下也稳） -->
+        <b v-if="dragGroupHint" class="drag-hint-drop">{{ dragGroupHint }}</b>
+        <span v-else class="drag-hint-text">
+          <template v-if="pressMenuPending">{{ $t('workbench.a0ec4f1a') }}</template>
+          <template v-else-if="sortBy === 'time'">{{ $t('workbench.74ce5746') }}</template>
+          <template v-else-if="activeGroupId == null">{{ $t('workbench.7b46ac13') }}</template>
+          <template v-else>{{ $t('workbench.c35dca65') }}</template>
+        </span>
+      </div>
+
+      <!-- 卡片网格：主页混排（分组卡+未分组笔记卡）/ 组页（组内笔记） -->
+      <div
+        ref="gridEl"
+        class="task-grid"
+        :class="{ 'grid-compact': uiPrefs.compact, 'batch-space': batchMode, 'is-list': uiPrefs.workbenchView === 'list', 'is-gallery': uiPrefs.workbenchView === 'gallery', 'drag-src-gone': dragSrcGone }"
+        @pointerdown.self="disarm"
+      >
+        <!-- 首屏任务骨架：无会话缓存时占位，避免未拿到任务就闪「共 0 个任务 / 还没有任务」空态 -->
+        <template v-if="!tasksLoaded && !tasksLoadError">
+          <div v-for="n in 4" :key="'task-skeleton-' + n" class="task-skeleton-card" aria-hidden="true">
+            <div class="task-skeleton-line short" />
+            <div class="task-skeleton-line long" />
+            <div class="task-skeleton-line mid" />
+          </div>
+        </template>
+        <!-- #13 列表/图文/卡片视图统一由 TaskCard 渲染；ghost 占位项保留在网格序列中（让位式排序） -->
+        <template v-else-if="isSectionedView && !searching">
+          <template v-for="(it, gi) in dragSeq.slice(0, gridLimit)" :key="it ? it.key : '__ghost__' + gi">
+            <div
+              v-if="!it"
+              class="task-card drag-ghost"
+              :class="uiPrefs.workbenchView === 'list' ? 'drag-ghost-row' : 'drag-ghost-card'"
+              :style="dragGhostSize ? { width: dragGhostSize.w + 'px', height: dragGhostSize.h + 'px' } : undefined"
+              aria-hidden="true"
+            />
+            <TaskCard
+              v-else
+              :item="it"
+              :view="uiPrefs.workbenchView === 'list' ? 'list' : 'gallery'"
+              :searching="false"
+              :armed="armedKey === it.key"
+              :dragging="draggingKey === it.key"
+              :drop-target="dropTargetKey === it.key"
+              :batch-mode="batchMode"
+              :batch-checked="batchKeys.includes(it.key)"
+              :groups="groups"
+              :categories="categories"
+              :cover-failed="coverFailed"
+              :time-mode="effectiveCardTimeMode"
+              :sub-group-count="it.type === 'group' ? subGroupCountOf(it.id) : 0"
+              :visible-count="it.type === 'group' ? visibleCountOf(it.id) : 0"
+              @pointerdown="onCardPointerDown($event, it)"
+              @click="onRowActivate(it, $event)"
+              @contextmenu="onCardContextMenu($event, it)"
+              @toggle-batch="toggleBatchItem(it)"
+              @cover-error="onCoverError"
+              @open="open"
+              @retry="onRetry"
+              @archive="onArchive"
+              @delete="onDelete"
+              @category-command="(cmd) => onCatCommand(it.task, cmd)"
+              @group-open="openGroup"
+              @group-disband="(id) => onDisbandGroup(groups.find((g) => g.id === id))"
+              @group-rename="(id) => onRenameGroup(groups.find((g) => g.id === id))"
+              @group-delete="(id) => onDeleteGroup(groups.find((g) => g.id === id))"
+            />
+          </template>
+        </template>
+        <!-- 搜索态在列表/图文视图下：结果为扁平笔记序列，行/图卡呈现（不分区） -->
+        <template v-else-if="searching && uiPrefs.workbenchView !== 'card'">
+          <TaskCard
+            v-for="it in visibleCards.slice(0, gridLimit)"
+            :key="it.key"
+            :item="it"
+            :view="uiPrefs.workbenchView === 'list' ? 'list' : 'gallery'"
+            :searching="true"
+            :armed="armedKey === it.key || draggingKey === it.key"
+            :dragging="draggingKey === it.key"
+            :drop-target="dropTargetKey === it.key"
+            :batch-mode="batchMode"
+            :batch-checked="batchKeys.includes(it.key)"
+            :groups="groups"
+            :categories="categories"
+            :cover-failed="coverFailed"
+            :time-mode="effectiveCardTimeMode"
+            :sub-group-count="0"
+            :visible-count="0"
+            @pointerdown="onCardPointerDown($event, it)"
+            @click="onRowActivate(it, $event)"
+            @contextmenu="onCardContextMenu($event, it)"
+            @toggle-batch="toggleBatchItem(it)"
+            @cover-error="onCoverError"
+            @open="open"
+            @retry="onRetry"
+            @archive="onArchive"
+            @delete="onDelete"
+            @category-command="(cmd) => onCatCommand(it.task, cmd)"
+          />
+        </template>
+        <template v-else>
+          <template v-for="(item, gi) in dragSeq.slice(0, gridLimit)" :key="item ? item.key : '__ghost__' + gi">
+            <div
+              v-if="!item"
+              class="task-card drag-ghost drag-ghost-card"
+              :style="dragGhostSize ? { width: dragGhostSize.w + 'px', height: dragGhostSize.h + 'px' } : undefined"
+              aria-hidden="true"
+            />
+            <TaskCard
+              v-else
+              :item="item"
+              view="card"
+              :searching="searching"
+              :armed="armedKey === item.key || draggingKey === item.key"
+              :dragging="draggingKey === item.key"
+              :drop-target="dropTargetKey === item.key"
+              :batch-mode="batchMode"
+              :batch-checked="batchKeys.includes(item.key)"
+              :groups="groups"
+              :categories="categories"
+              :cover-failed="coverFailed"
+              :time-mode="effectiveCardTimeMode"
+              :sub-group-count="item.type === 'group' ? subGroupCountOf(item.id) : 0"
+              :visible-count="item.type === 'group' ? visibleCountOf(item.id) : 0"
+              @pointerdown="onCardPointerDown($event, item)"
+              @click="onCardActivate(item, $event)"
+              @contextmenu="onCardContextMenu($event, item)"
+              @toggle-batch="toggleBatchItem(item)"
+              @cover-error="onCoverError"
+              @open="open"
+              @retry="onRetry"
+              @archive="onArchive"
+              @delete="onDelete"
+              @category-command="(cmd) => onCatCommand(item.task, cmd)"
+              @group-open="openGroup"
+              @group-disband="(id) => onDisbandGroup(groups.find((g) => g.id === id))"
+              @group-rename="(id) => onRenameGroup(groups.find((g) => g.id === id))"
+              @group-delete="(id) => onDeleteGroup(groups.find((g) => g.id === id))"
+            />
+          </template>
+        </template>
+
+        <el-empty v-if="tasksLoadError && !tasksLoaded" :description="$t('workbench.4228ca03')">
+          <el-button type="primary" @click="refresh()">{{ $t('workbench.e0438e9a') }}</el-button>
+        </el-empty>
+        <el-empty v-else-if="!visibleCards.length && tasksLoaded && searching" :description="$t('workbench.73b8c703')" />
+        <el-empty
+          v-else-if="!visibleCards.length && tasksLoaded && activeGroup"
+          :description="$t('workbench.ba6b702c')"
+        />
+        <el-empty
+          v-else-if="!visibleCards.length && tasksLoaded && channelMode && channelBacklogLoaded && !channelBacklog.length"
+          :description="$t('workbench.e248cebb')"
+        />
+        <el-empty v-else-if="!visibleCards.length && tasksLoaded && !channelMode" :description="$t('workbench.94448dc1')" />
+      </div>
+
+      <!-- 频道模式的「回填的历史视频」（2026-12-05-18 从原 /channel/:id 页迁入）：
+           订阅时通过「回填」拉取的历史投稿，不是任务；点「生成」才创建任务。
+           2026-12-08：行可右键（打开原视频/生成/忽略/批量管理），标题旁「批量管理」按钮兜手机端。 -->
+      <section v-if="channelMode && channelBacklog.length" class="wb-backlog" :class="{ 'bl-batch-space': blBatchMode }">
+        <div class="wb-backlog-head">
+          <span class="wb-backlog-title">{{ $t('workbench.a9ba64bc') }}{{ channelBacklog.length }}{{ $t('common.punct.rparen') }}</span>
+          <span class="muted wb-backlog-hint">{{ $t('workbench.574bfdf7') }}</span>
+          <div style="flex: 1" />
+          <!-- 触屏没有右键：入口按钮常显（桌面也可用，比右键更好发现）；批量中换成「退出批量」 -->
+          <el-button
+            size="small"
+            :type="blBatchMode ? 'default' : 'primary'"
+            plain
+            :icon="Operation"
+            :disabled="blBatchBusy"
+            @click="blBatchMode ? exitBlBatch() : enterBlBatch()"
+          >{{ blBatchMode ? $t('workbench.8bf25704') : $t('workbench.c53f12c9') }}</el-button>
+        </div>
+        <div class="wb-backlog-list">
+          <div
+            v-for="v in channelBacklog"
+            :key="v.id"
+            class="wb-backlog-row"
+            :class="{ 'batch-on': blBatchMode && blBatchKeys.includes(v.id) }"
+            @contextmenu="onBlRowContextMenu($event, v)"
+            @click="onBlRowClick($event, v)"
+          >
+            <!-- 批量勾选圈（与任务卡 .batch-check 同款；仅批量态显示，点击交由整行处理） -->
+            <span v-if="blBatchMode" class="batch-check" :class="{ on: blBatchKeys.includes(v.id) }">
+              <el-icon v-if="blBatchKeys.includes(v.id)"><Check /></el-icon>
+            </span>
+            <div class="wb-bl-cover">
+              <!-- 2026-12-06：失败态改用占位图标，不再内联 display:none
+                   （内联隐藏会让该节点永久空着，滚动复用/重新加载时也不恢复——#51 同类坑）。
+                   封面来源=回填时 flat 列表自带的缩略图（YouTube）或 B站详情接口。 -->
+              <img v-if="v.cover && !blCoverFailed.has(v.id)" :src="coverDirect(v)" referrerpolicy="no-referrer" alt=""
+                @error="(e) => { if (!onFollowCoverError(e, v)) blCoverFailed.add(v.id) }" />
+              <el-icon v-else :size="20"><VideoPlay /></el-icon>
+            </div>
+            <div class="wb-bl-main">
+              <!-- 2026-12-06 用户需求「频道页面回填的历史视频也要能点击视频标题跳转到原视频」：
+                   与订阅页动态卡片同一口径——外链新窗口打开平台原页，不打断在频道页挑视频的流程；
+                   缺 videoUrl 的条目退回纯文本（不做点了没反应的假链接）。 -->
+              <a
+                v-if="v.videoUrl"
+                class="wb-bl-name wb-bl-name-link"
+                :href="v.videoUrl"
+                target="_blank"
+                rel="noopener"
+                :title="$t('workbench.f0fcc060', [v.title || ''])"
+              >{{ v.title || $t('workbench.7d75f09e') }}</a>
+              <div v-else class="wb-bl-name" :title="v.title || ''">{{ v.title || $t('workbench.7d75f09e') }}</div>
+              <div class="wb-bl-meta">
+                <span v-if="v.duration">{{ blFmtDur(v.duration) }}</span>
+                <span v-if="blFmtTime(v)">· {{ blFmtTime(v) }}</span>
+              </div>
+            </div>
+            <div class="wb-bl-actions">
+              <el-button size="small" type="primary" :loading="backlogCreatingId === v.id" :disabled="blBatchMode || blBatchBusy" @click.stop="genFromBacklog(v)">{{ $t('workbench.621490d1') }}</el-button>
+              <el-button size="small" text :disabled="blBatchMode || blBatchBusy" @click.stop="skipBacklog(v)">{{ $t('workbench.e4187c60') }}</el-button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 回填历史视频的批量操作条（2026-12-08）：独立于任务卡批量条（只有 生成/忽略 两个动作）。
+           手机端两行排布（复用 .batch-bar 的媒体查询），操作按钮居中 -->
+      <div v-if="blBatchMode" class="batch-bar bl-batch-bar">
+        <div class="batch-head">
+          <el-checkbox
+            style="margin-right: 0"
+            :model-value="blBatchAllSelected"
+            :indeterminate="blBatchSomeSelected"
+            :disabled="blBatchBusy"
+            @change="toggleBlBatchAll"
+          >{{ $t('workbench.38131cdd') }}</el-checkbox>
+          <span class="batch-count">
+            <template v-if="blBatchBusy">{{ blBatchMsg || $t('workbench.49ae51af') }}</template>
+            <template v-else>{{ $t('workbench.37b51b30') }} {{ blBatchKeys.length }} / {{ channelBacklog.length }} {{ $t('workbench.584c30f3') }}</template>
+          </span>
+        </div>
+        <div class="batch-actions">
+          <el-button size="small" type="primary" :icon="VideoPlay" :disabled="!blBatchKeys.length || blBatchBusy" :loading="blBatchBusy" @click="blBatchGenerate">{{ $t('workbench.66128dec') }}</el-button>
+          <el-button size="small" :disabled="!blBatchKeys.length || blBatchBusy" @click="blBatchSkip">{{ $t('workbench.69a2d680') }}</el-button>
+          <el-button size="small" text :disabled="blBatchBusy" @click="exitBlBatch">{{ $t('workbench.4f56546b') }}</el-button>
+        </div>
+      </div>
+
+      <!-- 回填历史视频行右键菜单（2026-12-08 用户需求，条目与任务卡/空白菜单不同）：
+           打开原视频 / 生成 / 忽略 / 批量管理。Teleport 到 body，点击/滚动/Esc 收起 -->
+      <Teleport to="body">
+        <div
+          v-if="blCtx.visible && blCtx.item"
+          ref="blCtxEl"
+          class="ctx-menu"
+          :style="{ left: blCtx.x + 'px', top: blCtx.y + 'px' }"
+          @contextmenu.prevent.stop
+          @click.stop
+        >
+          <a
+            v-if="blCtx.item.videoUrl"
+            class="ctx-item"
+            :href="blCtx.item.videoUrl"
+            target="_blank"
+            rel="noopener"
+            @click="closeBlCtxMenu"
+          >
+            <el-icon><Link /></el-icon>{{ $t('workbench.c7601600') }}
+          </a>
+          <div class="ctx-sep" />
+          <button class="ctx-item primary" @click="onBlCtxCmd((v) => genFromBacklog(v))">
+            <el-icon><VideoPlay /></el-icon>{{ $t('workbench.621490d1') }}
+          </button>
+          <button class="ctx-item" @click="onBlCtxCmd((v) => skipBacklog(v))">
+            <el-icon><Box /></el-icon>{{ $t('workbench.e4187c60') }}
+          </button>
+          <div class="ctx-sep" />
+          <button class="ctx-item" @click="onBlCtxCmd((v) => enterBlBatch(v))">
+            <el-icon><Operation /></el-icon>{{ $t('workbench.c53f12c9') }}
+          </button>
+        </div>
+      </Teleport>
+
+      <!-- 批量管理浮动操作条（右键菜单「批量管理」进入，Esc/「完成」退出）：点卡片勾选，解散仅选中分组时出现。
+           head=全选+计数 / actions=操作按钮组；手机端两行排布（操作按钮居中一行），桌面单行右对齐 -->
+      <div v-if="batchMode" class="batch-bar">
+        <div class="batch-head">
+          <el-checkbox
+            style="margin-right: 0"
+            :model-value="batchAllSelected"
+            :indeterminate="batchSomeSelected"
+            @change="toggleBatchAll"
+          >{{ $t('workbench.38131cdd') }}</el-checkbox>
+          <span class="batch-count">{{ $t('workbench.37b51b30') }} {{ batchKeys.length }} {{ $t('workbench.33368bdd') }}</span>
+        </div>
+        <div class="batch-actions">
+          <!-- 频道模式无分组体系：移动 / 分组 / 解散 都不出现 -->
+          <el-button v-if="!channelMode" size="small" type="primary" :disabled="!batchKeys.length || batchBusy" @click="onBatchMove">
+            <el-icon style="margin-right: 2px"><Position /></el-icon>{{ $t('workbench.2c69abc7') }}
+          </el-button>
+          <el-button v-if="!channelMode" size="small" :disabled="!batchKeys.length || batchBusy" @click="onBatchGroup">{{ $t('workbench.5261287c') }}</el-button>
+          <!-- 批量分类：只作用于选中的笔记（分组项忽略）；全部选中笔记同分类时高亮对应项 -->
+          <el-dropdown trigger="click" :persistent="false" @command="onBatchCategory">
+            <el-button size="small" :disabled="!batchSelNotes.length || batchBusy">
+              <el-icon style="margin-right: 2px"><PriceTag /></el-icon>{{ $t('workbench.2ae61a56') }}
+              <el-icon style="margin-left: 2px"><ArrowDown /></el-icon>
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item :command="-1" :class="{ 'is-active-cat': batchCommonCat === null }">{{ $t('workbench.81d2983b') }}</el-dropdown-item>
+                <el-dropdown-item
+                  v-for="c in categories"
+                  :key="c.id"
+                  :command="c.id"
+                  :class="{ 'is-active-cat': batchCommonCat === c.id }"
+                  divided
+                >
+                  {{ c.name }}
+                </el-dropdown-item>
+                <el-dropdown-item command="__new" divided :icon="FolderAdd">{{ $t('workbench.1758b819') }}</el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+          <el-button
+            size="small"
+            :disabled="!batchSelNotes.length || batchBusy"
+            @click="onBatchArchive"
+          >{{ batchAllArchived ? $t('workbench.f1cc50d1') : $t('workbench.26ddeb7d') }}</el-button>
+          <el-button v-if="batchSelGroups.length" size="small" :disabled="batchBusy" @click="onBatchDisband">{{ $t('workbench.bb561760') }}</el-button>
+          <el-button
+            size="small"
+            type="primary"
+            plain
+            :icon="RefreshRight"
+            :disabled="!batchRetryableNotes.length || batchBusy"
+            @click="onBatchRetry"
+          >{{ $t('workbench.8a04ecc6') }}{{ batchRetryableNotes.length ? $t('common.punct.lparen') + batchRetryableNotes.length + $t('common.punct.rparen') : '' }}</el-button>
+          <el-button
+            size="small"
+            :disabled="!batchKeys.length || batchBusy"
+            @click="dlDlg.visible = true"
+          >
+            <el-icon style="margin-right: 2px"><Download /></el-icon>{{ $t('workbench.7fb2728f') }}
+          </el-button>
+          <el-button size="small" type="danger" plain :disabled="!batchKeys.length || batchBusy" @click="onBatchDelete">{{ $t('workbench.1ec0c0e5') }}</el-button>
+          <el-button size="small" text :disabled="batchBusy" @click="exitBatch">{{ $t('workbench.4f56546b') }}</el-button>
+        </div>
+      </div>
+
+      <!-- 简洁模式右键菜单（Teleport 到 body；点击/右键/滚动/Esc 收起，动作执行后统一收起） -->
+      <Teleport to="body">
+        <div
+          v-if="ctxMenu.visible && ctxMenu.item"
+          ref="ctxMenuEl"
+          class="ctx-menu"
+          :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+          @contextmenu.prevent.stop
+          @mouseenter="cancelCtxClose"
+          @mouseleave="scheduleCtxClose"
+        >
+          <template v-if="ctxMenu.item.type === 'group'">
+            <button class="ctx-item primary" @click="onCtxCmd((it) => openGroup(it.id))">
+              <el-icon><FolderOpened /></el-icon>{{ $t('workbench.c8b3987a') }}
+            </button>
+            <button class="ctx-item" @click="onCtxCmd((it) => onRenameGroup(groups.find((g) => g.id === it.id)))">
+              <el-icon><EditPen /></el-icon>{{ $t('workbench.ad049e03') }}
+            </button>
+            <button class="ctx-item" @click="onCtxCmd((it) => openMoveDialog([it]))">
+              <el-icon><Position /></el-icon>{{ $t('workbench.ed5ee906') }}
+            </button>
+            <button class="ctx-item" @click="onCtxCmd((it) => onDisbandGroup(groups.find((g) => g.id === it.id)))">
+              <el-icon><FolderRemove /></el-icon>{{ $t('workbench.1aa36eaa') }}
+            </button>
+            <button class="ctx-item" @click="onCtxCmd(() => (groupDialogVisible = true))">
+              <el-icon><Folder /></el-icon>{{ $t('workbench.c6456724') }}
+            </button>
+            <div class="ctx-sep" />
+            <button class="ctx-item" @click="onCtxCmd((it) => enterBatch(it))">
+              <el-icon><Operation /></el-icon>{{ $t('workbench.c53f12c9') }}
+            </button>
+            <button class="ctx-item danger" @click="onCtxCmd((it) => onDeleteGroup(groups.find((g) => g.id === it.id)))">
+              <el-icon><Delete /></el-icon>{{ $t('workbench.ed51bceb') }}
+            </button>
+          </template>
+          <template v-else-if="ctxMenu.item.task">
+            <!-- 2026-12-28 顶部快捷操作条（参考 Windows 11 右键菜单图标行）：打开/归档/复制(内容总结)/继续(条件)/删除 -->
+            <ContextQuickBar :actions="ctxQuickActions()" @done="closeCtxMenu" />
+            <!-- 重构（2026-11-28 用户需求）：悬浮展开三目标子菜单（与笔记分类同款）；已完成或失败但已有文稿的任务显示（失败后重构重生成，不再走「继续」）；排在移动到… 前面（用户二轮指令） -->
+            <div
+              v-if="canRegenTask(ctxMenu.item.task)"
+              class="ctx-item has-sub"
+              @mouseenter="openRegenSub"
+              @mouseleave="scheduleRegenSubClose"
+              @click.stop="openRegenSub($event)"
+            >
+              <el-icon><RefreshRight /></el-icon>{{ $t('workbench.5d01fd5c') }}
+              <span class="ctx-arrow">▶</span>
+            </div>
+            <button v-if="!channelMode" class="ctx-item" @click="onCtxCmd((it) => openMoveDialog([it]))">
+              <el-icon><Position /></el-icon>{{ $t('workbench.ed5ee906') }}
+            </button>
+            <!-- 笔记分类：悬浮展开全部分类子菜单（Windows 桌面式），当前分类高亮 -->
+            <div
+              class="ctx-item has-sub"
+              @mouseenter="openCatSub"
+              @mouseleave="scheduleCatSubClose"
+              @click.stop="catSub.visible = !catSub.visible"
+            >
+              <el-icon><PriceTag /></el-icon>{{ $t('workbench.02ee8f7b') }}
+              <span class="ctx-arrow">▶</span>
+            </div>
+            <button class="ctx-item" @click="onCtxCmd(() => (catDialogVisible = true))">
+              <el-icon><CollectionTag /></el-icon>{{ $t('workbench.c2bf2c00') }}
+            </button>
+            <div class="ctx-sep" />
+            <button class="ctx-item" @click="onCtxCmd((it) => enterBatch(it))">
+              <el-icon><Operation /></el-icon>{{ $t('workbench.c53f12c9') }}
+            </button>
+          </template>
+        </div>
+
+        <!-- 笔记分类子菜单（悬浮「笔记分类」右侧展开，Windows 桌面式；当前分类高亮） -->
+        <div
+          v-if="catSub.visible"
+          ref="catSubEl"
+          class="ctx-sub"
+          :style="{ left: catSub.x + 'px', top: catSub.y + 'px' }"
+          @mouseenter="cancelCtxClose"
+          @mouseleave="scheduleCtxClose"
+          @contextmenu.prevent.stop
+        >
+          <button
+            class="ctx-item"
+            :class="{ 'is-active': !ctxMenu.item?.task?.categoryId }"
+            @click="onCtxCmd((it) => onCatCommand(it.task, -1))"
+          >{{ $t('workbench.81d2983b') }}</button>
+          <button
+            v-for="c in categories"
+            :key="c.id"
+            class="ctx-item"
+            :class="{ 'is-active': ctxMenu.item?.task?.categoryId === c.id }"
+            @click="onCtxCmd((it) => onCatCommand(it.task, c.id))"
+          >{{ c.name }}</button>
+          <div class="ctx-sep" />
+          <button class="ctx-item" @click="onCtxCmd((it) => onCatCommand(it.task, '__new'))">
+            <el-icon><FolderAdd /></el-icon>{{ $t('workbench.1758b819') }}
+          </button>
+        </div>
+      </Teleport>
+
+      <!-- 重构子菜单（悬浮「重构」右侧展开，与笔记分类子菜单同款）：三目标确认后走 regenTask -->
+      <Teleport to="body">
+        <div
+          v-if="regenSub.visible"
+          ref="regenSubEl"
+          class="ctx-sub"
+          :style="{ left: regenSub.x + 'px', top: regenSub.y + 'px' }"
+          @mouseenter="cancelCtxClose"
+          @mouseleave="scheduleCtxClose"
+          @contextmenu.prevent.stop
+        >
+          <button class="ctx-item" @click="onCtxCmd((it) => onCtxRegen(it.task, 'transcript'))">
+            <el-icon><RefreshRight /></el-icon>{{ $t('workbench.4f30e627') }}
+          </button>
+          <button class="ctx-item" @click="onCtxCmd((it) => onCtxRegen(it.task, 'summary'))">
+            <el-icon><RefreshRight /></el-icon>{{ $t('workbench.949a6a90') }}
+          </button>
+          <button v-if="ctxMenu.item?.task?.hasCues !== false" class="ctx-item" @click="onCtxCmd((it) => onCtxRegen(it.task, 'mindmap'))">
+            <el-icon><RefreshRight /></el-icon>{{ $t('workbench.fdd66ace') }}
+          </button>
+        </div>
+      </Teleport>
+
+      <!-- 空白处右键工具栏（正常/简洁模式都有；Teleport 到 body，动作执行后统一收起） -->
+      <Teleport to="body">
+        <div
+          v-if="blankMenu.visible"
+          ref="blankMenuEl"
+          class="ctx-menu blank-menu"
+          :style="{ left: blankMenu.x + 'px', top: blankMenu.y + 'px' }"
+          @contextmenu.prevent.stop
+          @mouseenter="cancelBlankClose"
+          @mouseleave="scheduleBlankClose"
+        >
+          <button class="ctx-item" @click="toggleArchived">
+            <el-icon><Box /></el-icon>{{ uiPrefs.showArchived ? $t('workbench.57cd1cbf') : $t('workbench.04569a9a') }}
+          </button>
+          <!-- 频道模式无分组体系：分组开关与分组管理都隐藏 -->
+          <button v-if="!channelMode" class="ctx-item" @click="toggleGroups">
+            <el-icon><Folder /></el-icon>{{ uiPrefs.showGroups ? $t('workbench.2b36d26f') : $t('workbench.bbeffe31') }}
+          </button>
+          <div class="ctx-sep" />
+          <button v-if="!batchMode && !channelMode" class="ctx-item" @click="closeBlankMenu(); groupDialogVisible = true">
+            <el-icon><Folder /></el-icon>{{ $t('workbench.c6456724') }}
+          </button>
+          <button v-if="!batchMode" class="ctx-item" @click="closeBlankMenu(); catDialogVisible = true">
+            <el-icon><CollectionTag /></el-icon>{{ $t('workbench.c2bf2c00') }}
+          </button>
+          <button v-if="!batchMode" class="ctx-item" @click="enterBatch()">
+            <el-icon><Operation /></el-icon>{{ $t('workbench.c53f12c9') }}
+          </button>
+          <div v-if="!batchMode" class="ctx-sep" />
+          <button class="ctx-item" @click="goBlankPage('/notes')">
+            <el-icon><Notebook /></el-icon>{{ $t('workbench.f5058d33') }}
+          </button>
+          <button class="ctx-item" @click="goBlankPage('/vocab')">
+            <el-icon><Collection /></el-icon>{{ $t('workbench.bd67a07b') }}
+          </button>
+          <div class="ctx-sep" />
+          <button class="ctx-item" :disabled="summary.loading" @click="onToggleSummaryFromMenu">
+            <el-icon v-if="summary.on"><Check /></el-icon>
+            <span v-else style="width: 1em" />
+            {{ summary.on ? $t('workbench.1a09e9f6') : $t('workbench.b9885d69') }}
+          </button>
+        </div>
+      </Teleport>
+
+      <UploadDialog v-model="uploadVisible" :group-id="activeGroupId" @created="() => refresh()" />
+
+      <!-- 批量下载弹窗（2026-12-05 抽成共享组件，与频道页共用同一份实现） -->
+      <!-- 回填区生成前选总结模板（2026-12-08）：设置→常规「生成时选择总结模板」开时才弹 -->
+      <FollowTemplatePickDialog v-model:visible="blTplPickVisible" :count="blTplPickCount" @confirm="onBlTplPickConfirm" @cancel="blTplPickAction = null" />
+      <BatchDownloadDialog
+        v-model="dlDlg.visible"
+        :tasks="dlTargets"
+        :root-group="activeGroupId ?? 0"
+        @done="onBatchDownloadDone"
+      />
+
+
+      <!-- 分类管理 -->
+      <el-dialog
+        :persistent="false"
+        ref="catDlgEl"
+        v-model="catDialogVisible"
+        :title="$t('workbench.c2bf2c00')"
+        :width="catDlgFull ? '100%' : '460px'"
+        :fullscreen="catDlgFull"
+        class="wb-cat-dialog"
+      >
+        <template #header>
+          <span class="el-dialog__title" role="heading" aria-level="2">{{ $t('workbench.c2bf2c00') }}</span>
+          <DialogMaxBtn :full="catDlgFull" @toggle="catDlgFull = !catDlgFull" />
+        </template>
+        <DialogResizeHandles v-if="catDialogVisible && !catDlgFull" @start="catRz.start" />
+        <div style="display: flex; gap: 8px; margin-bottom: 14px">
+          <el-input v-model="newCatName" :placeholder="$t('workbench.3b27f3f4')" maxlength="32" @keyup.enter="onCreateCategoryInline" />
+          <el-button type="primary" :disabled="!newCatName.trim()" @click="onCreateCategoryInline">{{ $t('workbench.962011fc') }}</el-button>
+        </div>
+        <el-empty v-if="!categories.length" :description="$t('workbench.ccaf1fda')" :image-size="60" />
+        <div v-for="c in categories" :key="c.id" class="cat-row">
+          <span class="cat-name">{{ c.name }}</span>
+          <span class="muted">{{ c.taskCount }} {{ $t('workbench.e5c703f2') }}</span>
+          <div style="flex: 1" />
+          <el-button size="small" text @click="onRenameCategory(c)">{{ $t('workbench.ad049e03') }}</el-button>
+          <el-button size="small" type="danger" text @click="onDeleteCategory(c)">{{ $t('workbench.1ec0c0e5') }}</el-button>
+        </div>
+      </el-dialog>
+
+      <!-- 分组管理 -->
+      <el-dialog
+        :persistent="false"
+        ref="groupDlgEl"
+        v-model="groupDialogVisible"
+        :title="$t('workbench.c6456724')"
+        :width="groupDlgFull ? '100%' : '560px'"
+        :fullscreen="groupDlgFull"
+        class="wb-group-dialog"
+      >
+        <template #header>
+          <span class="el-dialog__title" role="heading" aria-level="2">{{ $t('workbench.c6456724') }}</span>
+          <DialogMaxBtn :full="groupDlgFull" @toggle="groupDlgFull = !groupDlgFull" />
+        </template>
+        <DialogResizeHandles v-if="groupDialogVisible && !groupDlgFull" @start="groupRz.start" />
+        <div class="gm-create">
+          <el-input v-model="newGroupName" :placeholder="newGroupPlaceholder" maxlength="32" @keyup.enter="onCreateGroupInline" />
+          <el-button type="primary" :disabled="!newGroupName.trim()" @click="onCreateGroupInline">{{ $t('workbench.962011fc') }}</el-button>
+        </div>
+        <div class="muted gm-help">
+          <span class="gm-help-long">
+            {{ $t('workbench.58535bd6') }}
+          </span>
+          <span class="gm-help-short">{{ $t('workbench.641d5d42') }}</span>
+        </div>
+        <el-empty v-if="!groups.length" :description="$t('workbench.97f96126')" :image-size="60" />
+        <div v-else class="gm-tree">
+          <div
+            v-for="row in groupRows"
+            :key="row.g.id"
+            class="gm-row"
+            :class="{ 'is-selected': selectedManageGroupId === row.g.id }"
+            :style="{ paddingLeft: row.depth * 18 + 4 + 'px' }"
+            @click="onSelectManageRow(row.g)"
+          >
+            <span
+              class="gm-arrow"
+              :class="{ 'is-collapsed': !expandedIds.has(row.g.id), 'is-leaf': subGroupCountOf(row.g.id) === 0 }"
+              @click.stop="toggleExpand(row.g.id)"
+            >
+              <el-icon><ArrowDown /></el-icon>
+            </span>
+            <span class="gm-icon">📁</span>
+            <span class="gm-name" :title="row.g.name">{{ row.g.name }}</span>
+            <span class="gm-count">{{ groupCountLabel(row.g) }}</span>
+            <div class="gm-actions" @click.stop>
+              <el-button size="small" text type="primary" @click="openGroup(row.g.id); groupDialogVisible = false">{{ $t('workbench.8f4f870c') }}</el-button>
+              <el-button size="small" text @click="onDisbandGroup(row.g)">{{ $t('workbench.bb561760') }}</el-button>
+              <el-button size="small" text @click="onRenameGroup(row.g)">{{ $t('workbench.ad049e03') }}</el-button>
+              <el-button size="small" type="danger" text @click="onDeleteGroup(row.g)">{{ $t('workbench.1ec0c0e5') }}</el-button>
+            </div>
+          </div>
+        </div>
+      </el-dialog>
+
+      <!-- 订阅创作者确认（#47 2026-12-05-7 改名）：粘贴 space.bilibili.com/{uid} 或 YouTube 频道链接时弹出。
+           这里把「纯主页 URL 走建任务逐集覆盖」的静默坑堵住，同时给用户订阅入口。 -->
+      <el-dialog v-model="followDlg.visible" :title="$t('workbench.6b7f2be0')" width="440px" append-to-body :persistent="false">
+        <div style="line-height: 1.75; font-size: 13px">
+          {{ $t('workbench.2762f0a8') }}<b>{{ followDlg.platform === 'bilibili' ? $t('workbench.7ee987a1') : 'YouTube' }} {{ $t('workbench.5f75f131') }}</b>{{ $t('workbench.a6d84ecd') }}
+          <br />
+          {{ $t('workbench.8bf42760') }}<b>{{ $t('workbench.086da517') }}</b>{{ $t('workbench.df8ab04d') }}
+          <div style="margin-top: 12px; display: flex; align-items: center; gap: 8px">
+            <span style="color: var(--v2n-text-dim)">{{ $t('workbench.6da75223') }}</span>
+            <el-select v-model="followDlg.backfill" size="small" style="width: 170px">
+              <el-option :value="0" :label="$t('workbench.d2770eac')" />
+              <el-option :value="10" :label="$t('workbench.0afd3249')" />
+              <el-option :value="20" :label="$t('workbench.6de99285')" />
+              <el-option :value="50" :label="$t('workbench.0043f043')" />
+            </el-select>
+          </div>
+          <div style="margin-top: 10px; font-size: 12px; color: var(--v2n-text-dim)">
+            {{ $t('workbench.28abc46d') }}{{ followDlg.uid }}
+            <template v-if="followDlg.platform === 'bilibili'">
+              <br />{{ $t('workbench.67d27c06') }}
+            </template>
+          </div>
+        </div>
+        <template #footer>
+          <el-button @click="followDlg.visible = false">{{ $t('workbench.b31c88c1') }}</el-button>
+          <el-button :loading="followSubmitting" @click="confirmFollow('only')">{{ $t('workbench.891a943d') }}</el-button>
+          <el-button type="primary" :loading="followSubmitting" @click="confirmFollow('backfill')">
+            {{ $t('workbench.c0536640') }} {{ followDlg.backfill }} {{ $t('workbench.6c4d8d8f') }}
+          </el-button>
+        </template>
+      </el-dialog>
+
+      <!-- 移动到…（单卡菜单/批量条共用）：目标=工作台顶层或任一深度分组；分组自身/后代不可选（防成环），单项标注当前层 -->
+      <el-dialog v-model="moveDlg.visible" :title="$t('workbench.ed5ee906')" width="440px" append-to-body :persistent="false">
+        <div class="muted" style="margin-bottom: 10px">
+          <template v-if="moveDlg.targets.length === 1">
+            {{ $t('workbench.2c69abc7') }}{{ moveDlg.targets[0].type === 'group' ? $t('workbench.5261287c') : $t('workbench.426d7ad1') }}{{ $t('common.punct.lquote') }}{{ moveDlg.targets[0].label }}{{ $t('workbench.21613534') }}
+          </template>
+          <template v-else>{{ $t('workbench.f89c9629') }} {{ moveDlg.targets.length }} {{ $t('workbench.5a6a28c0') }}</template>
+        </div>
+        <div class="mv-tree">
+          <div
+            class="mv-row"
+            :class="{ 'is-selected': moveDlg.picked && moveDlg.target === null, 'is-disabled': isMoveRowDisabled(null) }"
+            @click="pickMoveTarget(null)"
+          >
+            <span class="mv-icon">🏠</span>
+            <span class="mv-name">{{ $t('workbench.c1a995c6') }}</span>
+            <span v-if="moveCurrentId === null" class="mv-cur">{{ $t('workbench.6c58174f') }}</span>
+          </div>
+          <div
+            v-for="row in moveTreeRows"
+            :key="row.g.id"
+            class="mv-row"
+            :class="{ 'is-selected': moveDlg.picked && moveDlg.target === row.g.id, 'is-disabled': isMoveRowDisabled(row.g.id) }"
+            :style="{ paddingLeft: row.depth * 18 + 4 + 'px' }"
+            @click="pickMoveTarget(row.g.id)"
+          >
+            <!-- 展开箭头（样式复用分组管理的 gm-arrow）：有子分组才显示，点箭头只折叠不选中 -->
+            <span
+              class="gm-arrow"
+              :class="{ 'is-collapsed': !moveExpandedIds.has(row.g.id), 'is-leaf': subGroupCountOf(row.g.id) === 0 }"
+              @click.stop="toggleMoveExpand(row.g.id)"
+            >
+              <el-icon><ArrowDown /></el-icon>
+            </span>
+            <span class="mv-icon">📁</span>
+            <span class="mv-name" :title="row.g.name">{{ row.g.name }}</span>
+            <span class="mv-count">{{ groupCountLabel(row.g) }}</span>
+            <span v-if="moveCurrentId === row.g.id" class="mv-cur">{{ $t('workbench.6c58174f') }}</span>
+          </div>
+        </div>
+        <template #footer>
+          <el-button @click="moveDlg.visible = false">{{ $t('workbench.b31c88c1') }}</el-button>
+          <el-button type="primary" :disabled="!moveDlg.picked || batchBusy" @click="confirmMove">{{ $t('workbench.2c69abc7') }}</el-button>
+        </template>
+      </el-dialog>
+
+      <!-- 新建分组第二步：勾选移入的卡片（至少一张，避免空分组） -->
+      <el-dialog v-model="managePickerVisible" :title="$t('workbench.27d5a4bb', [newGroupName.trim() || $t('workbench.1644804a')])" width="480px" append-to-body :persistent="false">
+        <div class="muted" style="margin-bottom: 10px">
+          {{ $t('workbench.8fefd148') }}{{ pickerSourceLabel }}{{ $t('workbench.a75ea811') }} {{ pickerCandidates.length }} {{ $t('workbench.d1a1eeda') }}{{ selectedManageGroup ? $t('workbench.5596d4c8', [selectedManageGroup.name]) : $t('workbench.e197fe35') }}{{ $t('common.punct.period') }}
+        </div>
+        <div class="gm-pick-list">
+          <el-checkbox-group v-model="pickerChecked">
+            <div v-for="c in pickerCandidates" :key="c.key" class="gm-pick-row">
+              <el-checkbox :value="c.key">
+                <span class="gm-pick-label">{{ c.type === 'group' ? '📁' : '📄' }} {{ c.label }}</span>
+              </el-checkbox>
+            </div>
+          </el-checkbox-group>
+        </div>
+        <template #footer>
+          <span class="muted" style="float: left; line-height: 32px">{{ $t('workbench.cbe0b455') }}</span>
+          <el-button @click="managePickerVisible = false">{{ $t('workbench.b31c88c1') }}</el-button>
+          <el-button type="primary" :disabled="!pickerChecked.length" @click="confirmManageCreate">{{ $t('workbench.7e406b0e') }}</el-button>
+        </template>
+      </el-dialog>
+
+      <!-- 重构确认面板（共用组件：关联勾选默认不关联；标题/文案与播放器同源） -->
+      <RegenOptionsDialog
+        v-model="regenDialog.visible"
+        :target="regenDialog.target"
+        :message="regenDialogMessage" :templates="regenTemplates" :template-id="regenTemplateId"
+        @confirm="onRegenOptionsConfirm"
+      />
+
+      </div>
+    </div>
+  </div>

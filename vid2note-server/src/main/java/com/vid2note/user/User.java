@@ -22,12 +22,10 @@ public class User {
     private Long id;
     private String email;
     private String accountId;
-    private String passwordHash;
     private String nickname;
     private Integer status;
     private String role;
     private LocalDateTime expiresAt;
-    private String tier;
     private Integer mustChangePassword;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
@@ -38,8 +36,6 @@ public class User {
     public void setEmail(String email) { this.email = email; }
     public String getAccountId() { return accountId; }
     public void setAccountId(String accountId) { this.accountId = accountId; }
-    public String getPasswordHash() { return passwordHash; }
-    public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
     public String getNickname() { return nickname; }
     public void setNickname(String nickname) { this.nickname = nickname; }
     public Integer getStatus() { return status; }
@@ -48,8 +44,6 @@ public class User {
     public void setRole(String role) { this.role = role; }
     public LocalDateTime getExpiresAt() { return expiresAt; }
     public void setExpiresAt(LocalDateTime expiresAt) { this.expiresAt = expiresAt; }
-    public String getTier() { return tier; }
-    public void setTier(String tier) { this.tier = tier; }
     public Integer getMustChangePassword() { return mustChangePassword; }
     public void setMustChangePassword(Integer mustChangePassword) { this.mustChangePassword = mustChangePassword; }
     public LocalDateTime getCreatedAt() { return createdAt; }

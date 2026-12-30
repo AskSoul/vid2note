@@ -1,6 +1,7 @@
 import { reactive, watch } from 'vue'
+import { t as tr } from '@/i18n'
 
-/** 思维导图下载格式 */
+/** 导图下载格式 */
 export type MapFormat = 'png' | 'svg'
 /** 批量下载文件夹组织方式：video=按视频分文件夹 / kind=按文件类型分文件夹 */
 export type BatchLayout = 'video' | 'kind'
@@ -18,15 +19,15 @@ export type DocFmt = 'txt' | 'docx'
 /** 批量下载类型（与视频笔记页下载菜单一一对应；导图一种，按 mapFmt 暂存 PNG 或 SVG 内部 kind；
  *  视频容器随 videoFmt、音频随 audioFmt、文档四类随 docFmt） */
 export const DOWNLOAD_KINDS = [
-  { key: 'txt', label: '文稿 TXT' },
-  { key: 'article', label: '文章 TXT' },
-  { key: 'srt', label: '字幕 SRT' },
-  { key: 'md', label: '总结' },
-  { key: 'quick', label: '随记' },
-  { key: 'audio', label: '音频' },
-  { key: 'video', label: '视频' },
-  { key: 'map', label: '思维导图' },
-  { key: 'pdf', label: '字幕 PDF' },
+  { key: 'txt', get label() { return tr('ui.6999c2f1') } },
+  { key: 'article', get label() { return tr('ui.e1ae7ef3') } },
+  { key: 'srt', get label() { return tr('ui.ef44a4f4') } },
+  { key: 'md', get label() { return tr('ui.b7293316') } },
+  { key: 'quick', get label() { return tr('ui.bd6b5b3c') } },
+  { key: 'audio', get label() { return tr('ui.dd3232e5') } },
+  { key: 'video', get label() { return tr('ui.e81ed0f6') } },
+  { key: 'map', get label() { return tr('ui.b5cca2e4') } },
+  { key: 'pdf', get label() { return tr('ui.277102c8') } },
 ] as const
 const KIND_KEYS: string[] = DOWNLOAD_KINDS.map((k) => k.key)
 
@@ -67,6 +68,10 @@ export const dlPrefs = reactive({
   txtTs: bool('v2n_dl_txt_ts', false),
   txtSpk: bool('v2n_dl_txt_spk', false),
   mdKeepTs: bool('v2n_dl_md_ts', true),
+  /** 下载总结使用译文（#105，默认关；无译文回退原文） */
+  mdTrans: bool('v2n_dl_md_trans', false),
+  /** 下载导图使用译文树（#105，默认关；无译文回退原图） */
+  mapTrans: bool('v2n_dl_map_trans', false),
   mapFmt: str<MapFormat>('v2n_dl_map_fmt', 'png', ['png', 'svg']),
   videoQ: num('v2n_dl_video_q', 720) as VideoQuality,
   /** 视频容器（链接任务合流下载，mkv/ts 仅换容器零质量损失；上传任务下载保持源文件不受影响） */
@@ -117,6 +122,8 @@ const PERSIST: [keyof typeof dlPrefs, string][] = [
   ['txtTs', 'v2n_dl_txt_ts'],
   ['txtSpk', 'v2n_dl_txt_spk'],
   ['mdKeepTs', 'v2n_dl_md_ts'],
+  ['mdTrans', 'v2n_dl_md_trans'],
+  ['mapTrans', 'v2n_dl_map_trans'],
   ['mapFmt', 'v2n_dl_map_fmt'],
   ['videoQ', 'v2n_dl_video_q'],
   ['videoFmt', 'v2n_dl_video_fmt'],

@@ -5,6 +5,9 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.vid2note.asr.Cue;
 import com.vid2note.common.exception.BizException;
+import com.vid2note.common.util.CacheGuard;
+import com.vid2note.common.util.RetrySupport;
+import com.vid2note.common.util.StripedLocks;
 import com.vid2note.llm.LlmClient;
 import com.vid2note.task.TaskArtifact;
 import com.vid2note.task.TaskService;
@@ -83,8 +86,8 @@ public class SubtitleI18nService {
     private final ConcurrentHashMap<Long, Set<String>> running = new ConcurrentHashMap<>();
     /** 最近一次翻译失败原因（成功后清除） */
     private final ConcurrentHashMap<Long, String> lastError = new ConcurrentHashMap<>();
-    /** 每任务写文件锁（双语两语言并发翻译时合并写入防互踩） */
-    private final ConcurrentHashMap<Long, Object> fileLocks = new ConcurrentHashMap<>();
+    /** 每任务写文件锁（按任务 id 条带映射固定锁数组，防同任务双语并发合并写入互踩且不随任务增长） */
+    private final StripedLocks fileLocks = new StripedLocks(64);
     /** cues.json 语言检测缓存（mtime 失效，与 VocabService 同策略） */
     private final ConcurrentHashMap<Long, DetectCache> detectCache = new ConcurrentHashMap<>();
     /** cues-i18n.json 内容缓存（mtime 失效） */
@@ -161,7 +164,7 @@ public class SubtitleI18nService {
         }
         UserProvider p = providerService.active(userId, ProviderService.KIND_LLM);
         if (p == null) {
-            throw new BizException("尚未启用大模型供应商，字幕翻译不可用（设置 → 大模型）");
+            throw new BizException("尚未启用大模型供应商，字幕翻译不可用（设置 → 供应商）");
         }
         // add 返回 false=同语言已在翻译中：检查与登记合一，堵并发触发（自动钩子+手动 POST 同时到）
         // 双跑同一翻译的 TOCTOU
@@ -176,6 +179,7 @@ public class SubtitleI18nService {
                 lastError.remove(taskId);
             } catch (Exception e) {
                 log.warn("字幕翻译失败: taskId={}, lang={}", taskId, lang, e);
+                CacheGuard.clearIfOver(lastError, 1000);
                 lastError.put(taskId, e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             } finally {
                 Set<String> set = running.get(taskId);
@@ -426,7 +430,7 @@ public class SubtitleI18nService {
         for (int call = 0; call < 3; call++) {
             if (call > 0) {
                 try {
-                    Thread.sleep(1500L * call);
+                    Thread.sleep(RetrySupport.linearDelayMs(call, 1500L));
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw last != null ? last : new BizException("字幕翻译被中断");
@@ -519,7 +523,7 @@ public class SubtitleI18nService {
     private void mergeWrite(long taskId, String lang, List<Cue> list) throws IOException {
         Path dir = taskDirOf(taskId);
         Path target = dir.resolve("cues-i18n.json");
-        synchronized (fileLocks.computeIfAbsent(taskId, k -> new Object())) {
+        synchronized (fileLocks.of(taskId)) {
             Map<String, List<Cue>> data = new ConcurrentHashMap<>(loadI18n(taskId));
             data.put(lang, list);
             Map<String, Object> out = new java.util.LinkedHashMap<>();

@@ -1,25 +1,28 @@
 import { defineStore } from 'pinia'
 import { fetchMe } from '@/api/profile'
 import type { UserVO } from '@/api/types'
+import { t as tr } from '@/i18n'
 
 /**
  * 2026-12-15 开源单用户化：不再有登录/注册/买家/会员。
  * 保留同名 store 与 isStaff/isBuyer 等字段，是为了让现有页面（AI 助手显隐、设置分组）
  * 与探针注入（window.__v2n_token / pinia.auth）零改动过渡。
  */
-const LOCAL_USER: UserVO = {
-  id: 1,
-  email: null,
-  nickname: '本地用户',
-  accountId: 'local',
-  role: 'ADMIN',
-  expiresAt: null,
-  mustChangePassword: 0,
+function localUser(): UserVO {
+  return {
+    id: 1,
+    email: null,
+    nickname: tr('ui.cfe13ff6'),
+    accountId: 'local',
+    role: 'ADMIN',
+    expiresAt: null,
+    mustChangePassword: 0,
+  }
 }
 
 export const useAuthStore = defineStore('auth', {
   state: () => ({
-    user: LOCAL_USER as UserVO | null,
+    user: localUser() as UserVO | null,
     /** 仅为探针/旧代码兼容保留；服务端已不做鉴权。 */
     accessToken: 'local' as string | null,
   }),
@@ -50,7 +53,7 @@ export const useAuthStore = defineStore('auth', {
     },
     clear() {
       this.accessToken = 'local'
-      this.user = LOCAL_USER
+      this.user = localUser()
     },
   },
 })

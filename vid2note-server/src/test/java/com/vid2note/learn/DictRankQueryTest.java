@@ -59,16 +59,16 @@ class DictRankQueryTest {
              PreparedStatement ps = conn.prepareStatement(
                      "SELECT word, exchange, bnc, frq, tags FROM entries WHERE word = ? COLLATE NOCASE LIMIT 1")) {
             // it's 行存在但无信息 → 候选 it（bnc 9）有信息 → 返回 it 行
-            DictLibraryService.RankRow r = DictLibraryService.rankQuery(ps, "it's");
+            DictSqliteSupport.RankRow r = DictSqliteSupport.rankQuery(ps, "it's");
             assertNotNull(r);
             assertEquals("it", r.word());
             assertEquals(9, r.bnc());
             // don't → 缩写展开 do
-            DictLibraryService.RankRow d = DictLibraryService.rankQuery(ps, "don't");
+            DictSqliteSupport.RankRow d = DictSqliteSupport.rankQuery(ps, "don't");
             assertNotNull(d);
             assertEquals("do", d.word());
             // gonna 无任何信息行 → 返回首行兜底（exchange 0: 由 LevelService 跟进）
-            DictLibraryService.RankRow g = DictLibraryService.rankQuery(ps, "gonna");
+            DictSqliteSupport.RankRow g = DictSqliteSupport.rankQuery(ps, "gonna");
             assertNotNull(g);
             assertEquals("gonna", g.word());
             assertNull(g.bnc());
@@ -82,7 +82,7 @@ class DictRankQueryTest {
                      "SELECT word, exchange, bnc, frq, tags FROM entries WHERE word = ? COLLATE NOCASE LIMIT 1")) {
             // has 行无信息、ha 行有信息（rank 5000）：候选序 has→ha → 优先返回有信息的 ha
             // （has→have 的正确原形走 LevelService exchange 跟进；此层只保证不把无信息行当终局）
-            DictLibraryService.RankRow r = DictLibraryService.rankQuery(ps, "has");
+            DictSqliteSupport.RankRow r = DictSqliteSupport.rankQuery(ps, "has");
             assertNotNull(r);
             assertEquals("ha", r.word());
             assertEquals(5000, r.bnc());
@@ -91,13 +91,13 @@ class DictRankQueryTest {
 
     @Test
     void 缩写展开规则() {
-        assertEquals(List.of("do"), DictLibraryService.contractionCandidates("don't"));
-        assertEquals(List.of("can"), DictLibraryService.contractionCandidates("can't"));
-        assertEquals(List.of("will"), DictLibraryService.contractionCandidates("won't"));
-        assertEquals(List.of("you"), DictLibraryService.contractionCandidates("you're"));
-        assertEquals(List.of("i"), DictLibraryService.contractionCandidates("i'm"));
-        assertEquals(List.of("we"), DictLibraryService.contractionCandidates("we've"));
-        assertTrue(DictLibraryService.contractionCandidates("it's").isEmpty()); // 's 由屈折规则处理
-        assertTrue(DictLibraryService.contractionCandidates("hello").isEmpty());
+        assertEquals(List.of("do"), DictSqliteSupport.contractionCandidates("don't"));
+        assertEquals(List.of("can"), DictSqliteSupport.contractionCandidates("can't"));
+        assertEquals(List.of("will"), DictSqliteSupport.contractionCandidates("won't"));
+        assertEquals(List.of("you"), DictSqliteSupport.contractionCandidates("you're"));
+        assertEquals(List.of("i"), DictSqliteSupport.contractionCandidates("i'm"));
+        assertEquals(List.of("we"), DictSqliteSupport.contractionCandidates("we've"));
+        assertTrue(DictSqliteSupport.contractionCandidates("it's").isEmpty()); // 's 由屈折规则处理
+        assertTrue(DictSqliteSupport.contractionCandidates("hello").isEmpty());
     }
 }

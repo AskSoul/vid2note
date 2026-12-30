@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { uploadComplete, uploadInit, uploadPart, PART_SIZE } from '@/api/upload'
@@ -61,15 +62,15 @@ function addFiles(picked: Picked[], opts?: { quiet?: boolean }) {
     }
     items.value.push({ file: f, folder: p.folder, status: 'pending', partsDone: 0, partsTotal: 0 })
   }
-  const sample = (names: string[]) => names.slice(0, 3).join('、') + (names.length > 3 ? ` 等 ${names.length} 个` : '')
+  const sample = (names: string[]) => names.slice(0, 3).join(tr('common.listSep')) + (names.length > 3 ? tr('ui.4e1f8ae8', [names.length]) : '')
   if (opts?.quiet) {
     const parts: string[] = []
-    if (badExt.length) parts.push(`${badExt.length} 个不支持的格式（${sample(badExt)}）`)
-    if (tooLarge.length) parts.push(`${tooLarge.length} 个超过 2GB（${sample(tooLarge)}）`)
-    if (parts.length) ElMessage.warning(`已跳过 ${parts.join('、')}`)
+    if (badExt.length) parts.push(tr('ui.1639bbaf', [badExt.length, sample(badExt)]))
+    if (tooLarge.length) parts.push(tr('ui.87be1190', [tooLarge.length, sample(tooLarge)]))
+    if (parts.length) ElMessage.warning(tr('ui.1f53e421', [parts.join(tr('common.listSep'))]))
   } else {
-    for (const n of badExt) ElMessage.error(`「${n}」不是支持的格式（mp4/mkv/mov/flv/webm/mp3/m4a/wav）`)
-    for (const n of tooLarge) ElMessage.error(`「${n}」超过 2GB 上限`)
+    for (const n of badExt) ElMessage.error(tr('ui.cb9c18d1', [n]))
+    for (const n of tooLarge) ElMessage.error(tr('ui.8666c0a4', [n]))
   }
 }
 
@@ -160,7 +161,7 @@ async function onDropCapture(e: DragEvent) {
   try {
     for (const en of entries) picked.push(...(await entryToPicked(en, '')))
   } catch {
-    ElMessage.error('读取拖入的文件夹失败')
+    ElMessage.error(tr('ui.7bf381b0'))
     return
   }
   addFiles(picked, { quiet: true })
@@ -214,7 +215,7 @@ async function start() {
         emit('created')
       } catch (e) {
         next.status = 'failed'
-        next.error = e instanceof Error ? e.message : '上传失败'
+        next.error = e instanceof Error ? e.message : tr('ui.08cdd43b')
       }
     }
   } finally {
@@ -241,7 +242,7 @@ async function start() {
       )
       emit('created')
     } catch (e) {
-      groupError = e instanceof Error ? e.message : '按文件夹建分组失败'
+      groupError = e instanceof Error ? e.message : tr('ui.f0a69e83')
     }
   }
 
@@ -249,26 +250,26 @@ async function start() {
   let groupName = ''
   if (sameGroup.value && props.groupId == null && looseIds.length >= 2) {
     try {
-      groupName = (await createGroup(`本地视频 ${dateLabel()}`, looseIds)).name
+      groupName = (await createGroup(tr('ui.56f3141a', [dateLabel()]), looseIds)).name
     } catch {
-      ElMessage.warning('任务已全部创建，但自动建分组失败，可在工作台手动分组')
+      ElMessage.warning(tr('ui.e8f4b853'))
     }
   }
   const okCount = doneCount.value
   if (failedCount.value === 0) {
     if (groupError) {
-      ElMessage.warning(`已创建 ${okCount} 个笔记任务，但按文件夹建分组失败：${groupError}，可在工作台手动分组`)
+      ElMessage.warning(tr('ui.a38f8ca8', [okCount, groupError]))
     } else {
       const parts: string[] = []
-      if (groupName) parts.push(`并放入新分组「${groupName}」`)
-      if (folderGrouped > 0) parts.push('并按文件夹归入分组')
-      ElMessage.success(`已创建 ${okCount} 个笔记任务${parts.length ? parts.join('，') : ''}，超出同时生成数量的将自动排队`)
+      if (groupName) parts.push(tr('ui.3a22ce17', [groupName]))
+      if (folderGrouped > 0) parts.push(tr('ui.5b08b209'))
+      ElMessage.success(tr('ui.aee65195', [okCount, parts.length ? parts.join(tr('common.punct.comma')) : '']))
     }
     items.value = []
     visible.value = false
   } else {
-    ElMessage.warning(`${doneCount.value} 个成功，${failedCount.value} 个失败，可单独重试或移除`)
-    if (groupError) ElMessage.warning(`按文件夹建分组失败：${groupError}，可在工作台手动分组`)
+    ElMessage.warning(tr('ui.3b8c2883', [doneCount.value, failedCount.value]))
+    if (groupError) ElMessage.warning(tr('ui.593e4451', [groupError]))
   }
   if (groupName) emit('created')
 }
@@ -291,7 +292,7 @@ async function loadMedia(dir?: string) {
     checked.value = []
   } catch (e) {
     media.value = null
-    mediaError.value = e instanceof Error ? e.message : '读取媒体库失败'
+    mediaError.value = e instanceof Error ? e.message : tr('ui.c5852f26')
   } finally {
     mediaLoading.value = false
   }
@@ -325,18 +326,18 @@ async function doImport() {
     let groupName = ''
     if (sameGroup.value && props.groupId == null && tasks.length >= 2) {
       try {
-        groupName = (await createGroup(`本地视频 ${dateLabel()}`, tasks.map((t) => t.id))).name
+        groupName = (await createGroup(tr('ui.56f3141a', [dateLabel()]), tasks.map((t) => t.id))).name
       } catch {
-        ElMessage.warning('任务已全部创建，但自动建分组失败，可在工作台手动分组')
+        ElMessage.warning(tr('ui.e8f4b853'))
       }
     }
     emit('created')
-    if (groupName) ElMessage.success(`已创建 ${tasks.length} 个笔记任务，并放入新分组「${groupName}」`)
-    else ElMessage.success(`已创建 ${tasks.length} 个笔记任务，超出同时生成数量的将自动排队`)
+    if (groupName) ElMessage.success(tr('ui.1fbaa22d', [tasks.length, groupName]))
+    else ElMessage.success(tr('ui.75c91ad8', [tasks.length]))
     checked.value = []
     visible.value = false
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '引入失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('ui.41c9cdfd'))
   } finally {
     importing.value = false
   }
@@ -350,23 +351,23 @@ async function importWholeFolder(d: MediaEntry) {
     const scan = await scanFolder(d.path)
     total = scan.total
     if (!total) {
-      ElMessage.info(`「${d.name}」（含子目录）下没有音视频文件`)
+      ElMessage.info(tr('ui.866ed4b0', [d.name]))
       return
     }
     if (total > 500) {
-      ElMessage.warning(`「${d.name}」（含子目录）共有 ${total} 个音视频文件，单次最多引入 500 个，请进入子文件夹分批引入`)
+      ElMessage.warning(tr('ui.491c0747', [d.name, total]))
       return
     }
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '扫描文件夹失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('ui.f83d2f14'))
     return
   }
   try {
     await ElMessageBox.confirm(
-      `将引入「${d.name}」及其子目录下的全部音视频文件（共 ${total} 个）：「${d.name}」建为分组` +
-        `${props.groupId != null ? '（当前分组的子分组）' : ''}、其子目录建为子分组，文件按所在文件夹归入对应分组；引用原文件不复制、不占磁盘配额。`,
-      '引入整个文件夹',
-      { type: 'info', confirmButtonText: `引入 ${total} 个`, cancelButtonText: '取消' },
+      tr('ui.f1536723', [d.name, total, d.name]) +
+        tr('ui.45e98ea0', [props.groupId != null ? tr('ui.73044f42') : '']),
+      tr('ui.17e5959a'),
+      { type: 'info', confirmButtonText: tr('ui.eb5c6757', [total]), cancelButtonText: tr('ui.f2dd4d01') },
     )
   } catch {
     return // 取消确认
@@ -376,10 +377,10 @@ async function importWholeFolder(d: MediaEntry) {
     const tasks = await importFolder(d.path, templateId.value, props.groupId ?? null)
     emit('created')
     checked.value = []
-    ElMessage.success(`已创建 ${tasks.length} 个笔记任务并按文件夹归入分组，超出同时生成数量的将自动排队`)
+    ElMessage.success(tr('ui.edeadd92', [tasks.length]))
     visible.value = false
   } catch (e) {
-    ElMessage.error(e instanceof Error ? e.message : '引入失败')
+    ElMessage.error(e instanceof Error ? e.message : tr('ui.41c9cdfd'))
   } finally {
     importing.value = false
   }
@@ -387,13 +388,13 @@ async function importWholeFolder(d: MediaEntry) {
 
 // ================= 公共 =================
 
-/** 总结模板：0=默认模板，-2=内容总结，-1=灵活总结，>0=自定义模板 id（上传/引入整批共用） */
+/** 总结模板：0=标准总结，-1=灵活总结，>0=自定义模板 id（上传/引入整批共用；-2 内容总结已下线） */
 const templateId = ref(0)
 
 /** 完成后放入同一分组：组页内默认开=本批归入当前分组（原行为）；顶层默认关，开启后成功 ≥2 个自动新建分组收纳 */
 const sameGroup = ref(false)
 const sameGroupHint = computed(() =>
-  props.groupId != null ? '开启：本批任务放入当前分组' : '开启：完成后自动新建分组收纳本批任务',
+  props.groupId != null ? tr('ui.d952dece') : tr('ui.151fc79d'),
 )
 
 // 上传中关掉对话框再打开：保留列表继续展示进度（后台循环仍在跑）；空闲时开窗重置
@@ -427,12 +428,12 @@ watch(mode, (m) => {
   <el-dialog
     :persistent="false"
     v-model="visible"
-    title="上传本地视频"
+    :title="$t('ui.c65a7710')"
     width="520px"
     :close-on-click-modal="!uploading && !importing"
   >
     <el-tabs v-model="mode">
-      <el-tab-pane label="上传副本" name="upload">
+      <el-tab-pane :label="$t('ui.af59f995')" name="upload">
         <div @drop.capture="onDropCapture">
           <el-upload
             drag
@@ -444,8 +445,8 @@ watch(mode, (m) => {
           >
             <div style="padding: 20px 0">
               <div style="font-size: 28px">🎞️</div>
-              <div style="margin-top: 8px">点击或拖拽文件 / 文件夹到此处（可多选）</div>
-              <div class="muted">mp4 / mkv / mov / flv / webm / mp3 / m4a / wav，单个 ≤ 2GB，8MB 分片上传</div>
+              <div style="margin-top: 8px">{{ $t('ui.976efbcb') }}</div>
+              <div class="muted">{{ $t('ui.7ba0bd5e') }}</div>
               <el-button
                 v-if="!isNarrow && !isTouch"
                 link
@@ -453,7 +454,7 @@ watch(mode, (m) => {
                 size="small"
                 style="margin-top: 4px"
                 @click.stop="pickFolder"
-              >选择文件夹（含子文件夹，自动按文件夹建分组）</el-button>
+              >{{ $t('ui.77c55ad5') }}</el-button>
             </div>
           </el-upload>
           <!-- 文件夹选择：webkitdirectory 非标准属性 vue-tsc 不认，挂载后程序化设置 -->
@@ -475,34 +476,34 @@ watch(mode, (m) => {
                   :stroke-width="8"
                   style="margin-top: 6px"
                 />
-                <div class="muted">已上传分片 {{ it.partsDone }}/{{ it.partsTotal }}</div>
+                <div class="muted">{{ $t('ui.f872e9be') }} {{ it.partsDone }}/{{ it.partsTotal }}</div>
               </template>
-              <div v-else-if="it.status === 'done'" class="upload-ok">✓ 已完成，笔记任务已创建</div>
+              <div v-else-if="it.status === 'done'" class="upload-ok">{{ $t('ui.6a6a11ba') }}</div>
               <template v-else-if="it.status === 'failed'">
                 <div class="upload-fail">{{ it.error }}</div>
-                <el-button link type="primary" size="small" @click="retryItem(idx)">重试</el-button>
+                <el-button link type="primary" size="small" @click="retryItem(idx)">{{ $t('ui.5e015d81') }}</el-button>
               </template>
             </div>
             <el-button
               link
               :disabled="uploading && it.status === 'uploading'"
               @click="removeItem(idx)"
-            >移除</el-button>
+            >{{ $t('ui.03d6f4f3') }}</el-button>
           </div>
         </div>
         <div v-if="items.length" class="muted" style="margin-top: 6px">
-          共 {{ items.length }} 个 · 待传 {{ pendingCount }} · 完成 {{ doneCount }}
-          <template v-if="failedCount"> · 失败 {{ failedCount }}</template>
+          {{ $t('ui.87887d4d') }} {{ items.length }} {{ $t('ui.3a1a9dae') }} {{ pendingCount }} {{ $t('ui.9d130068') }} {{ doneCount }}
+          <template v-if="failedCount"> {{ $t('ui.397c76a7') }} {{ failedCount }}</template>
         </div>
       </el-tab-pane>
 
-      <el-tab-pane label="本地媒体库" name="local">
+      <el-tab-pane :label="$t('ui.4f5c311a')" name="local">
         <div class="media-hint muted">
-          直接引用原文件建任务（不复制、不占磁盘配额，任务秒建）；原文件移动 / 删除后笔记将无法播放。
+          {{ $t('ui.523b7066') }}
         </div>
         <div class="media-bar">
           <el-button size="small" :disabled="!media?.parent" @click="loadMedia(media?.parent ?? undefined)">
-            ⬅ 上一级
+            {{ $t('ui.440a2347') }}
           </el-button>
           <span class="media-path" :title="media?.current">{{ media?.current || '—' }}</span>
           <el-select
@@ -514,7 +515,7 @@ watch(mode, (m) => {
           >
             <el-option v-for="r in media!.roots" :key="r" :label="r" :value="r" />
           </el-select>
-          <el-button size="small" circle :loading="mediaLoading" title="刷新" @click="loadMedia(media?.current)">⟳</el-button>
+          <el-button size="small" circle :loading="mediaLoading" :title="$t('ui.a696b0b9')" @click="loadMedia(media?.current)">⟳</el-button>
         </div>
 
         <div v-if="mediaError" class="upload-fail" style="padding: 8px 2px">{{ mediaError }}</div>
@@ -534,9 +535,9 @@ watch(mode, (m) => {
                 size="small"
                 class="media-dir-import"
                 :disabled="importing"
-                title="引入整个文件夹（含子目录），目录建为分组、子目录建为子分组"
+                :title="$t('ui.16774d0a')"
                 @click.stop="importWholeFolder(d)"
-              >引入</el-button>
+              >{{ $t('ui.374dfd01') }}</el-button>
             </div>
             <div
               v-for="f in media.files"
@@ -556,32 +557,32 @@ watch(mode, (m) => {
               </span>
             </div>
             <div v-if="!media.dirs.length && !media.files.length" class="muted" style="padding: 14px 2px">
-              此目录下没有音视频文件
+              {{ $t('ui.7cad5b08') }}
             </div>
           </template>
         </div>
         <div v-if="media && media.files.length" class="media-foot muted">
-          已选 {{ checked.length }}/{{ media.files.length }} 个
+          {{ $t('ui.ce9ec48a') }} {{ checked.length }}/{{ media.files.length }} {{ $t('ui.016eb8a6') }}
           <el-button link type="primary" size="small" @click="checkAll">
-            {{ checked.length === media.files.length ? '全不选' : '全选' }}
+            {{ checked.length === media.files.length ? $t('ui.e844de5c') : $t('ui.98d94301') }}
           </el-button>
         </div>
       </el-tab-pane>
     </el-tabs>
 
     <div style="display: flex; align-items: center; gap: 10px; margin-top: 14px">
-      <span class="muted">总结模板</span>
+      <span class="muted">{{ $t('ui.d516edf1') }}</span>
       <TemplateSelect v-model="templateId" />
     </div>
 
     <div style="display: flex; align-items: center; gap: 10px; margin-top: 10px">
-      <span class="muted">完成后放入同一分组</span>
+      <span class="muted">{{ $t('ui.43f550fb') }}</span>
       <el-switch v-model="sameGroup" :disabled="uploading || importing" />
       <span class="muted" style="font-size: 12px">{{ sameGroupHint }}</span>
     </div>
 
     <template #footer>
-      <el-button @click="visible = false">{{ uploading ? '后台继续' : '取消' }}</el-button>
+      <el-button @click="visible = false">{{ uploading ? $t('ui.a0a3a5e3') : $t('ui.f2dd4d01') }}</el-button>
       <el-button
         v-if="mode === 'upload'"
         type="primary"
@@ -589,7 +590,7 @@ watch(mode, (m) => {
         :loading="uploading"
         @click="start"
       >
-        {{ uploading ? `上传中 ${doneCount + failedCount}/${items.length}` : `开始上传${pendingCount > 1 ? `（${pendingCount} 个）` : ''}` }}
+        {{ uploading ? $t('ui.a7205d79', [doneCount + failedCount, items.length]) : $t('ui.7b80af12', [pendingCount > 1 ? $t('ui.377f6f7a', [pendingCount]) : '']) }}
       </el-button>
       <el-button
         v-else
@@ -598,7 +599,7 @@ watch(mode, (m) => {
         :loading="importing"
         @click="doImport"
       >
-        引入{{ checked.length > 1 ? `（${checked.length} 个）` : '' }}
+        {{ $t('ui.374dfd01') }}{{ checked.length > 1 ? $t('ui.377f6f7a', [checked.length]) : '' }}
       </el-button>
     </template>
   </el-dialog>

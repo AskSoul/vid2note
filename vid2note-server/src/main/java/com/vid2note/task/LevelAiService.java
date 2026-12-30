@@ -81,7 +81,7 @@ public class LevelAiService {
         try {
             JudgeResult r = judge(callerUserId, taskId);
             return Map.of("taskId", taskId, "ok", true, "overall", r.overall());
-        } catch (Exception e) {
+        } catch (Exception e) { /* 失败已包装为 ok=false 错误返回 */
             String msg = String.valueOf(e.getMessage());
             return Map.of("taskId", taskId, "ok", false, "error", msg.length() > 200 ? msg.substring(0, 200) : msg);
         }
@@ -170,7 +170,7 @@ public class LevelAiService {
         String metricsJson;
         try {
             metricsJson = om.writeValueAsString(metrics);
-        } catch (Exception e) {
+        } catch (Exception e) { log.debug("序列化判读指标失败，按空指标处理: {}", e.getClass().getSimpleName());
             metricsJson = null;
         }
         VideoTask upd = new VideoTask();
@@ -306,7 +306,7 @@ public class LevelAiService {
         }
         try {
             return Files.readString(Path.of(path));
-        } catch (Exception e) {
+        } catch (Exception e) { log.debug("读取任务产物文本失败: {}", e.getClass().getSimpleName());
             return null;
         }
     }

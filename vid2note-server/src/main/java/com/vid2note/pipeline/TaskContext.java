@@ -80,11 +80,14 @@ public class TaskContext {
     private final boolean forceAsr;
     /** 词块标注的一次性强制标志：显式请求（重新生成 chunks / 播放器按需补标）优先于「词块标注」生成开关 */
     private final boolean forceChunks;
+    /** 显式「重构」目标集合（null=非 regen 流程：新建/失败重试，步骤仍按产物缺失自动续跑） */
+    private final java.util.Set<String> regenTargets;
 
     public TaskContext(VideoTask task, UserSetting setting, LlmConfig llm,
                        java.util.Map<String, String> platformCookies, CloudAsr cloudAsr, Ops ops,
                        java.util.concurrent.atomic.AtomicBoolean cancelFlag,
-                       boolean forceSummary, boolean forceAsr, boolean forceChunks) {
+                       boolean forceSummary, boolean forceAsr, boolean forceChunks,
+                       java.util.Set<String> regenTargets) {
         this.task = task;
         this.setting = setting;
         this.llm = llm;
@@ -95,6 +98,7 @@ public class TaskContext {
         this.forceSummary = forceSummary;
         this.forceAsr = forceAsr;
         this.forceChunks = forceChunks;
+        this.regenTargets = regenTargets;
     }
 
     public void checkCancelled() {
@@ -149,6 +153,11 @@ public class TaskContext {
     }
 
     public boolean noSummary() {
+        // #93（2026-12-20）：账号级「仅生成文稿」或单任务级 skip_summary 任一为真即跳过总结
+        // （#107 起导图由文稿生成：非显式重构导图时 MindmapStep 仍随 noSummary 跳过，见 MindmapStep.skip）
+        if (task != null && task.getSkipSummary() != null && task.getSkipSummary() == 1) {
+            return true;
+        }
         return setting != null && setting.getNoSummary() != null && setting.getNoSummary() == 1;
     }
 
@@ -157,7 +166,17 @@ public class TaskContext {
         return setting != null && "range".equalsIgnoreCase(setting.getSummaryTsMode());
     }
 
-    /** 内置默认模板的结构文案覆盖（2026-11-01，设置→总结模板修改）：null=用内置文案 */
+    /** 总结方式（用户设置，2026-12-28）：true=分段摘要（chunked），false=全文单次（默认；null/非法按全文） */
+    public boolean summaryChunked() {
+        return setting != null && "chunked".equalsIgnoreCase(setting.getSummaryMode());
+    }
+
+    /** 实际配置的总结方式归一值：full / chunked */
+    public String summaryMode() {
+        return summaryChunked() ? "chunked" : "full";
+    }
+
+    /** 内置标准总结的结构文案覆盖（2026-11-01，设置→总结模板修改）：null=用内置文案 */
     public String summaryDefaultTpl() {
         return setting == null ? null : setting.getSummaryDefaultTpl();
     }
@@ -165,11 +184,6 @@ public class TaskContext {
     /** 内置灵活总结的结构文案覆盖（2026-11-01）：null=用内置文案 */
     public String summaryFlexibleTpl() {
         return setting == null ? null : setting.getSummaryFlexibleTpl();
-    }
-
-    /** 内置「内容总结」的结构文案覆盖（2026-12-08）：null=用内置文案 */
-    public String summaryContentTpl() {
-        return setting == null ? null : setting.getSummaryContentTpl();
     }
 
     /** 重新生成总结的显式请求：优先于 noSummary 设置 */
@@ -187,7 +201,7 @@ public class TaskContext {
         return setting != null && setting.getSpeakerDiarization() != null && setting.getSpeakerDiarization() == 1;
     }
 
-    /** 词块标注生成开关（2026-11-17，设置→大模型）：false=流水线不自动标注；显式请求（forceChunks）仍生成 */
+    /** 词块标注生成开关（2026-11-17，设置→供应商）：false=流水线不自动标注；显式请求（forceChunks）仍生成 */
     public boolean chunkAnnotation() {
         return setting == null || setting.getChunkAnnotation() == null || setting.getChunkAnnotation() == 1;
     }
@@ -202,5 +216,15 @@ public class TaskContext {
     /** 词块标注显式请求的一次性标志：优先于 chunkAnnotation 生成开关 */
     public boolean forceChunks() {
         return forceChunks;
+    }
+
+    /** 本次流水线是否由显式「重构」触发（有目标集合，步骤严格只跑被选中的目标） */
+    public boolean regenScoped() {
+        return regenTargets != null;
+    }
+
+    /** 指定步骤目标是否在本次重构目标内（非 regen 流程恒 true，按产物缺失自动续跑） */
+    public boolean regenWants(String target) {
+        return regenTargets == null || regenTargets.contains(target);
     }
 }

@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import { t as tr } from '@/i18n'
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Link, Microphone, Setting } from '@element-plus/icons-vue'
-import { listProviders } from '@/api/providers'
+import { getProviderSettings } from '@/api/providers'
 import { fetchAsrStatus, type AsrStatusVO } from '@/api/asr'
 import { withBack } from '@/utils/nav'
 
@@ -26,22 +27,21 @@ const force = ref(false)
 
 const asrHint = computed(() => {
   const s = asrStatus.value
-  if (!s || !s.available) return '本地 Sidecar 未就绪；使用云端 ASR 不受影响'
-  if (s.stub) return '当前为联调桩模式'
-  if (s.modelLoaded) return `本地模型已就绪（${s.device || 'cpu'}）`
-  return '本地模型下载中（首次约 2GB）'
+  if (!s || !s.available) return tr('ui.ea28788c')
+  if (s.stub) return tr('ui.66ef60e3')
+  if (s.modelLoaded) return tr('ui.37b5a364', [s.device || 'cpu'])
+  return tr('ui.e1bc925e')
 })
 
 async function check() {
   force.value = localStorage.getItem(FORCE_KEY) === '1'
   if (!force.value && localStorage.getItem(DONE_KEY) === '1') return
-  const [llms, asrs, status] = await Promise.all([
-    listProviders('llm').catch(() => []),
-    listProviders('asr').catch(() => []),
+  const [settings, status] = await Promise.all([
+    getProviderSettings().catch(() => null),
     fetchAsrStatus().catch(() => null),
   ])
-  llmOk.value = llms.some((p) => p.enabled)
-  asrOk.value = asrs.some((p) => p.enabled)
+  llmOk.value = !!settings?.roles?.llm
+  asrOk.value = !!settings?.roles?.asr
   asrStatus.value = status
   // 两项都配好：不打扰，直接标记完成（强制模式除外）
   if (!force.value && llmOk.value && asrOk.value) {
@@ -57,9 +57,9 @@ function finish() {
   localStorage.removeItem(FORCE_KEY)
 }
 
-function go(tab: 'llm' | 'asr') {
+function go(_tab: 'llm' | 'asr') {
   visible.value = false
-  router.push(withBack(`/settings?tab=${tab}`, route.fullPath))
+  router.push(withBack('/settings?tab=providers', route.fullPath))
 }
 
 onMounted(check)
@@ -75,21 +75,21 @@ onMounted(check)
     append-to-body
   >
     <div class="fr-head">
-      <div class="fr-title">欢迎使用 Vid2Note</div>
-      <div class="fr-sub">首次使用只需完成两步配置，之后粘贴视频链接即可生成笔记。</div>
+      <div class="fr-title">{{ $t('ui.de2a0cb7') }}</div>
+      <div class="fr-sub">{{ $t('ui.308ca2be') }}</div>
     </div>
 
     <div class="fr-step">
       <div class="fr-icon" :class="{ ok: llmOk }"><el-icon><Setting /></el-icon></div>
       <div class="fr-body">
         <div class="fr-step-title">
-          大模型
-          <span class="fr-tag" :class="{ ok: llmOk }">{{ llmOk ? '已配置' : '未配置' }}</span>
+          {{ $t('ui.4ff8d95b') }}
+          <span class="fr-tag" :class="{ ok: llmOk }">{{ llmOk ? $t('ui.543bfcdc') : $t('ui.20e8a1de') }}</span>
         </div>
-        <div class="fr-desc">用于总结、思维导图、AI 讲解与 AI 查词。支持方舟 / DeepSeek / OpenAI 兼容接口。</div>
+        <div class="fr-desc">{{ $t('ui.a6dc1ee4') }}</div>
       </div>
       <el-button size="small" :type="llmOk ? 'default' : 'primary'" @click="go('llm')">
-        {{ llmOk ? '修改' : '去配置' }}
+        {{ llmOk ? $t('ui.9eb65be5') : $t('ui.f5b68b24') }}
       </el-button>
     </div>
 
@@ -97,28 +97,28 @@ onMounted(check)
       <div class="fr-icon" :class="{ ok: asrOk }"><el-icon><Microphone /></el-icon></div>
       <div class="fr-body">
         <div class="fr-step-title">
-          语音识别
-          <span class="fr-tag" :class="{ ok: asrOk }">{{ asrOk ? '已配置' : '未配置' }}</span>
+          {{ $t('ui.84ca6799') }}
+          <span class="fr-tag" :class="{ ok: asrOk }">{{ asrOk ? $t('ui.543bfcdc') : $t('ui.20e8a1de') }}</span>
         </div>
-        <div class="fr-desc">用于无平台字幕的视频转写。默认本地 FunASR；也可配置云端 ASR。</div>
+        <div class="fr-desc">{{ $t('ui.eeb63dd6') }}</div>
         <div class="fr-hint">{{ asrHint }}</div>
       </div>
       <el-button size="small" :type="asrOk ? 'default' : 'primary'" @click="go('asr')">
-        {{ asrOk ? '修改' : '去配置' }}
+        {{ asrOk ? $t('ui.9eb65be5') : $t('ui.f5b68b24') }}
       </el-button>
     </div>
 
     <div class="fr-step">
       <div class="fr-icon ok"><el-icon><Link /></el-icon></div>
       <div class="fr-body">
-        <div class="fr-step-title">创建第一个任务</div>
-        <div class="fr-desc">回到工作台，粘贴视频链接或点「上传本地视频」即可。</div>
+        <div class="fr-step-title">{{ $t('ui.43763646') }}</div>
+        <div class="fr-desc">{{ $t('ui.20ec7453') }}</div>
       </div>
     </div>
 
     <template #footer>
-      <el-button text @click="finish">不再提示</el-button>
-      <el-button type="primary" @click="finish">开始使用</el-button>
+      <el-button text @click="finish">{{ $t('ui.d6afebcf') }}</el-button>
+      <el-button type="primary" @click="finish">{{ $t('ui.81360a47') }}</el-button>
     </template>
   </el-dialog>
 </template>

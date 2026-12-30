@@ -18,7 +18,7 @@ export interface DictResult {
 }
 
 /** 英文词切分（与 words.ts 同规则） */
-const WORD_RE = /[A-Za-z][A-Za-z'’\-]*/g
+const WORD_RE = /[A-Za-z][A-Za-z'’-]*/g
 
 function normEn(w: string): string {
   return w.toLowerCase().replace(/[’]/g, "'")

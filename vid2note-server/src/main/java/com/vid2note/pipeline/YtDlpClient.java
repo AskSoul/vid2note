@@ -589,7 +589,7 @@ public class YtDlpClient {
             while ((line = reader.readLine()) != null) {
                 sink.accept(line + "\n");
             }
-        } catch (Exception ignored) {
+        } catch (Exception ignored) { /* 行回调失败可忽略 */
         }
     }
 

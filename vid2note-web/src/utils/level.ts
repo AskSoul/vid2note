@@ -1,3 +1,4 @@
+import { t as tr, trMap } from '@/i18n'
 /**
  * 素材难度分级展示工具（docs/07，需求池 #2）：
  * 后端 LevelService 对英文任务落 CEFR A1~C2（video_task.lang_level），前端按 uiPrefs.levelDisplay
@@ -45,17 +46,17 @@ export function levelStar(level: string | null | undefined): number | null {
 export function levelLabel(level: string | null | undefined): string {
   const s = levelStar(level)
   if (!s) return ''
-  return isJlptLevel(level) ? `JLPT ${level}（估算）` : STAR_LABELS[s]
+  return isJlptLevel(level) ? tr('ui.112a9f44', [level]) : STAR_LABELS[s]
 }
 
 /** 星级 → 人话档位（对标国内考试量级，±1 档正常，docs/07 §8 粒度声明） */
-export const STAR_LABELS: Record<number, string> = {
-  1: '零基础~初中',
-  2: '初中~高中',
-  3: '高考~四级',
-  4: '四六级~考研',
-  5: '雅思7+',
-}
+export const STAR_LABELS: Record<number, string> = trMap({
+  1: 'ui.2ab0ee19',
+  2: 'ui.430a80f6',
+  3: 'ui.7e51ec3d',
+  4: 'ui.eca9af8a',
+  5: 'ui.7de4c81d',
+}) as unknown as Record<number, string>
 
 /** 五槽星字符串（2026-11-16 素材库筛选改版）：实心 n + 空心 5-n，4 级=★★★★☆（星星+纯数字有歧义，完整五槽消除歧义） */
 export function starsOf(n: number): string {
@@ -96,10 +97,10 @@ export function levelFullBadge(level: string | null | undefined): string {
  * 等级只算纯语言难度后，选时长需求由筛选承接；max=上限分钟（d4=不限上限 60+）。
  */
 export const DUR_FILTER_OPTIONS: { key: string; max: number; label: string }[] = [
-  { key: 'd1', max: 10, label: '≤ 10 分钟' },
-  { key: 'd2', max: 30, label: '10 ~ 30 分钟' },
-  { key: 'd3', max: 60, label: '30 ~ 60 分钟' },
-  { key: 'd4', max: Number.MAX_SAFE_INTEGER, label: '60 分钟以上' },
+  { key: 'd1', max: 10, get label() { return tr('ui.0dc8b1f6') } },
+  { key: 'd2', max: 30, get label() { return tr('ui.611f821b') } },
+  { key: 'd3', max: 60, get label() { return tr('ui.97ef1594') } },
+  { key: 'd4', max: Number.MAX_SAFE_INTEGER, get label() { return tr('ui.40c04d91') } },
 ]
 
 /** 时长档 key → 谓词（durationSec 秒；null/未知=不命中任何档） */
@@ -187,8 +188,8 @@ export function vocabDim(m: LevelMetrics | null): LevelDim | null {
     star: Math.min(5, star),
     label: jlpt ? `JLPT ${base.toUpperCase()}` : STAR_LABELS[star] ?? '',
     detail: jlpt
-      ? `词汇覆盖 85% 落在 ${base.toUpperCase()} 档（共 ${total} 词次，JLPT 词表估算）`
-      : `词汇覆盖 85% 落在 ${base.toUpperCase()} 档（共 ${total} 词次）`,
+      ? tr('ui.26ff4422', [base.toUpperCase(), total])
+      : tr('ui.65940af8', [base.toUpperCase(), total]),
   }
 }
 
@@ -213,8 +214,8 @@ export function speedDim(m: LevelMetrics | null, ja = false): LevelDim | null {
   }
   return {
     star,
-    label: star <= 2 ? '慢速' : star === 3 ? '适中' : star === 4 ? '偏快' : '很快',
-    detail: ja ? `约 ${Math.round(w)} 形态素/分钟` : `${Math.round(w)} 词/分钟`,
+    label: star <= 2 ? tr('ui.7158ec02') : star === 3 ? tr('ui.ac83ede9') : star === 4 ? tr('ui.6218def1') : tr('ui.a409cbcc'),
+    detail: ja ? tr('ui.5c795901', [Math.round(w)]) : tr('ui.f17632f0', [Math.round(w)]),
   }
 }
 
@@ -249,8 +250,8 @@ export function listeningDim(m: LevelMetrics | null): LevelDim | null {
   const star = Math.max(1, Math.min(5, Math.round(score)))
   return {
     star,
-    label: star <= 2 ? '好听懂' : star === 3 ? '一般' : star === 4 ? '吃力' : '很难',
-    detail: `${Math.round(w)} 词/分${has(m.fillerPct) ? ` · 填充词 ${(Number(m.fillerPct) * 100).toFixed(1)}%` : ''}${has(m.avgSent) ? ` · 平均 ${Math.round(Number(m.avgSent))} 词/句` : ''}`,
+    label: star <= 2 ? tr('ui.53f09e40') : star === 3 ? tr('ui.9e90c434') : star === 4 ? tr('ui.9abe8c73') : tr('ui.ef5cc36b'),
+    detail: tr('ui.c9a70e40', [Math.round(w), has(m.fillerPct) ? tr('ui.a7b0decd', [(Number(m.fillerPct) * 100).toFixed(1)]) : '', has(m.avgSent) ? tr('ui.8679a24f', [Math.round(Number(m.avgSent))]) : '']),
   }
 }
 
@@ -261,8 +262,8 @@ export function levelDims(m: LevelMetrics | null): { key: string; name: string; 
   const v = vocabDim(m)
   const s = speedDim(m, ja)
   const l = ja ? null : listeningDim(m)
-  if (v) out.push({ key: 'vocab', name: '词汇', dim: v })
-  if (s) out.push({ key: 'speed', name: '语速', dim: s })
-  if (l) out.push({ key: 'listen', name: '听力', dim: l })
+  if (v) out.push({ key: 'vocab', name: tr('ui.3bd05d45'), dim: v })
+  if (s) out.push({ key: 'speed', name: tr('ui.baeac4af'), dim: s })
+  if (l) out.push({ key: 'listen', name: tr('ui.a46b187a'), dim: l })
   return out
 }

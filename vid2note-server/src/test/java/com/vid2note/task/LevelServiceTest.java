@@ -2,7 +2,7 @@ package com.vid2note.task;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.vid2note.asr.Cue;
-import com.vid2note.learn.DictLibraryService.RankRow;
+import com.vid2note.learn.DictSqliteSupport.RankRow;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;

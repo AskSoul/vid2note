@@ -16,28 +16,24 @@ import java.util.List;
 
 /**
  * 自定义总结模板：CRUD + 任务侧模板 id 校验归一。
- * 模板选择约定：null/0=默认五段模板，-1=内置灵活总结，-2=内置内容总结，>0=自定义模板 id。
- * 内置三种模板可在设置→总结模板中查看修改：结构文案覆盖存 user_setting
- * （summary_default_tpl / summary_flexible_tpl / summary_content_tpl，NULL=内置文案），
+ * 模板选择约定：null/0=标准总结，-1=内置灵活总结，>0=自定义模板 id。
+ * 内置两种模板可在设置→总结模板中查看修改：结构文案覆盖存 user_setting
+ * （summary_default_tpl / summary_flexible_tpl，NULL=内置文案），
  * 名称固定、不可删除，删除接口=恢复内置文案。
  *
- * ★2026-12-08 用户指令：删除内置「标准阅读」(-2) 与「精简速览」(-3)，
- * 把原本是自定义模板的「内容总结」提为内置（占用 -2 号位，排在默认模板之后、灵活总结之前）。
- * 存量引用 -2/-3 的任务由 SchemaMigration 迁到 NULL（=默认模板）。
+ * ★2026-12-25 用户口径：下线「内容总结」(-2)，内置模板只留标准总结(0) / 灵活总结(-1)；
+ * 存量引用 -2/-3 的任务由 SchemaMigration 迁到 NULL（=标准总结）；旧 summary_content_tpl 列已于 2026-12-29 #112 清理。
  */
 @Service
 public class SummaryTemplateService {
 
-    /** 内置默认模板在模板列表中的虚拟 id（与任务 templateId 约定一致） */
+    /** 内置标准总结在模板列表中的虚拟 id（与任务 templateId 约定一致） */
     public static final long BUILTIN_DEFAULT_ID = 0L;
     /** 内置灵活总结在模板列表中的虚拟 id */
     public static final long BUILTIN_FLEX_ID = -1L;
-    /** 内置内容总结模板 id（2026-12-08 由自定义模板提升；原「标准阅读」占同一号位，存量已迁走） */
-    public static final long BUILTIN_CONTENT_ID = -2L;
     /** 内置模板名称固定（创建任务/重新生成的下拉与各处文案都按此名显示，不开放改名） */
-    public static final String BUILTIN_DEFAULT_NAME = "默认模板";
+    public static final String BUILTIN_DEFAULT_NAME = "标准总结";
     public static final String BUILTIN_FLEX_NAME = "灵活总结";
-    public static final String BUILTIN_CONTENT_NAME = "内容总结";
 
     private final SummaryTemplateMapper templateMapper;
     private final UserSettingMapper settingMapper;
@@ -51,11 +47,9 @@ public class SummaryTemplateService {
         List<TemplateVO> out = new ArrayList<>();
         if (includeBuiltin) {
             UserSetting s = settingMapper.selectById(user.id());
-            // 顺序（2026-12-08 用户指定）：默认模板 → 内容总结 → 灵活总结
+            // 顺序（2026-12-25 用户指定）：标准总结 → 灵活总结
             out.add(builtinVO(BUILTIN_DEFAULT_ID, BUILTIN_DEFAULT_NAME,
-                    SummaryPrompts.DEFAULT_STRUCTURE, s == null ? null : s.getSummaryDefaultTpl()));
-            out.add(builtinVO(BUILTIN_CONTENT_ID, BUILTIN_CONTENT_NAME,
-                    SummaryPrompts.CONTENT_STRUCTURE, s == null ? null : s.getSummaryContentTpl()));
+                    SummaryPrompts.STANDARD_STRUCTURE, s == null ? null : s.getSummaryDefaultTpl()));
             out.add(builtinVO(BUILTIN_FLEX_ID, BUILTIN_FLEX_NAME,
                     SummaryPrompts.FLEXIBLE_STRUCTURE, s == null ? null : s.getSummaryFlexibleTpl()));
         }
@@ -109,7 +103,7 @@ public class SummaryTemplateService {
         return new TemplateVO(t.getId(), t.getName(), t.getContent(), false, false);
     }
 
-    /** 删除：自定义模板真删（引用任务回退默认模板）；内置模板=清除覆盖、恢复内置文案 */
+    /** 删除：自定义模板真删（引用任务回退标准总结）；内置模板=清除覆盖、恢复内置文案 */
     public void delete(LoginUser user, long id) {
         if (isBuiltin(id)) {
             clearBuiltinOverride(user, id);
@@ -117,17 +111,16 @@ public class SummaryTemplateService {
         }
         mustOwned(user, id);
         templateMapper.deleteById(id);
-        // 引用该模板的既有任务回退默认模板
+        // 引用该模板的既有任务回退标准总结
         templateMapper.clearTemplateRef(id);
     }
 
     private boolean isBuiltin(long id) {
-        return id == BUILTIN_DEFAULT_ID || id == BUILTIN_FLEX_ID || id == BUILTIN_CONTENT_ID;
+        return id == BUILTIN_DEFAULT_ID || id == BUILTIN_FLEX_ID;
     }
 
     private String builtinName(long id) {
         if (id == BUILTIN_DEFAULT_ID) return BUILTIN_DEFAULT_NAME;
-        if (id == BUILTIN_CONTENT_ID) return BUILTIN_CONTENT_NAME;
         return BUILTIN_FLEX_NAME;
     }
 
@@ -141,8 +134,6 @@ public class SummaryTemplateService {
         }
         if (id == BUILTIN_DEFAULT_ID) {
             s.setSummaryDefaultTpl(content);
-        } else if (id == BUILTIN_CONTENT_ID) {
-            s.setSummaryContentTpl(content);
         } else {
             s.setSummaryFlexibleTpl(content);
         }
@@ -161,8 +152,6 @@ public class SummaryTemplateService {
         }
         if (id == BUILTIN_DEFAULT_ID) {
             s.setSummaryDefaultTpl(null);
-        } else if (id == BUILTIN_CONTENT_ID) {
-            s.setSummaryContentTpl(null);
         } else {
             s.setSummaryFlexibleTpl(null);
         }
@@ -171,14 +160,14 @@ public class SummaryTemplateService {
 
     /**
      * 任务创建/重新生成时的模板 id 归一校验：
-     * null/0 → null（默认模板）；-1/-2 → 原值（内置模板）；其他必须为当前用户已有模板。
-     * ★2026-12-08：-3（原精简速览）已下线，传入时按默认模板处理（不回错，避免老客户端/旧书签报错）。
+     * null/0 → null（标准总结）；-1 → 原值（内置灵活总结）；其他必须为当前用户已有模板。
+     * ★2026-12-25：-2（内容总结）与 -3（原精简速览）已下线，传入时按标准总结处理（不回错，避免老客户端/旧书签报错）。
      */
     public Long resolveTemplateId(LoginUser user, Long templateId) {
-        if (templateId == null || templateId == 0 || templateId == -3) {
+        if (templateId == null || templateId == 0 || templateId == -2 || templateId == -3) {
             return null;
         }
-        if (templateId == -1 || templateId == BUILTIN_CONTENT_ID) {
+        if (templateId == -1) {
             return templateId;
         }
         mustOwned(user, templateId);

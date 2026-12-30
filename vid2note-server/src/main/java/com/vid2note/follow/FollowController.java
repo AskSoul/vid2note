@@ -24,15 +24,18 @@ import java.util.List;
 public class FollowController {
 
     private final FollowService service;
+    private final CollectionFollowService collectionService;
 
-    public FollowController(FollowService service) {
+    public FollowController(FollowService service, CollectionFollowService collectionService) {
         this.service = service;
+        this.collectionService = collectionService;
     }
 
-    /** 关注列表（含各自 new 计数） */
+    /** 关注列表（含各自 new 计数；includeCollectionVideos=false 时未读数排除已在订阅合集里的视频） */
     @GetMapping("/subs")
-    public Result<List<FollowDtos.SubVO>> listSubs(@AuthenticationPrincipal LoginUser user) {
-        return Result.ok(service.listSubs(user.id()));
+    public Result<List<FollowDtos.SubVO>> listSubs(@AuthenticationPrincipal LoginUser user,
+                                                   @RequestParam(defaultValue = "false") boolean includeCollectionVideos) {
+        return Result.ok(service.listSubsWithVisibility(user.id(), includeCollectionVideos));
     }
 
     /** 新增关注（backfill>0 时同时回填最近 N 条） */
@@ -42,9 +45,12 @@ public class FollowController {
         return Result.ok(service.addSub(user.id(), req));
     }
 
+    /** 取消订阅；generatedTaskAction=none(默认，兼容旧客户端)/move(移入工作台分组)/delete(同时删除任务) */
     @DeleteMapping("/subs/{id}")
-    public Result<Void> removeSub(@AuthenticationPrincipal LoginUser user, @PathVariable long id) {
-        service.removeSub(user.id(), id);
+    public Result<Void> removeSub(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
+                                  @RequestParam(required = false) String generatedTaskAction,
+                                  @RequestParam(required = false) String groupMode) {
+        service.removeSub(user, id, generatedTaskAction, groupMode);
         return Result.ok(null);
     }
 
@@ -68,8 +74,9 @@ public class FollowController {
      * B站串行限频、YouTube 并行；单个失败不影响其它（见 results[].error）。
      */
     @PostMapping("/subs/check-due")
-    public Result<FollowDtos.CheckDueResult> checkDue(@AuthenticationPrincipal LoginUser user) {
-        return Result.ok(service.checkDue(user.id()));
+    public Result<FollowDtos.CheckDueResult> checkDue(@AuthenticationPrincipal LoginUser user,
+                                                      @RequestParam(defaultValue = "false") boolean force) {
+        return Result.ok(service.checkDue(user.id(), force));
     }
 
     /** 存量补全：补齐该订阅下缺时长/发布时间的条目（2026-12-06，修复旧 YouTube 数据） */
@@ -90,17 +97,20 @@ public class FollowController {
     /** 动态收件箱（2026-12-06 改版：queued 不再返回；skipped 只返回最近 30 天；附带已收起条数） */
     @GetMapping("/inbox")
     public Result<FollowDtos.InboxVO> inbox(@AuthenticationPrincipal LoginUser user,
-                                            @RequestParam(defaultValue = "200") int limit) {
-        return Result.ok(service.listInbox(user.id(), limit));
+                                            @RequestParam(defaultValue = "200") int limit,
+                                            @RequestParam(defaultValue = "false") boolean includeCollectionVideos) {
+        return Result.ok(service.listInbox(user.id(), limit, includeCollectionVideos));
     }
 
     /** 顶栏角标 */
     @GetMapping("/badge")
-    public Result<FollowDtos.BadgeVO> badge(@AuthenticationPrincipal LoginUser user) {
-        return Result.ok(new FollowDtos.BadgeVO(service.newCount(user.id())));
+    public Result<FollowDtos.BadgeVO> badge(@AuthenticationPrincipal LoginUser user,
+                                            @RequestParam(defaultValue = "false") boolean includeCollectionVideos) {
+        return Result.ok(new FollowDtos.BadgeVO(service.newCount(user.id(), includeCollectionVideos),
+                collectionService.newCount(user.id())));
     }
 
-    /** 标记某条为已忽略 / 撤销忽略 */
+    /** 标记某条状态：new=恢复为新视频（清已查看）/ skipped=忽略 / viewed=设为已查看（仅 new 可设）。 */
     @PostMapping("/videos/{id}/state")
     public Result<Void> setVideoState(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
                                       @RequestParam String state) {
@@ -108,9 +118,18 @@ public class FollowController {
         return Result.ok(null);
     }
 
+    /** 批量标记动态收件箱未读 new 为已查看：all=true 全部；否则只标 ids（当前用户归属内）。 */
+    @PostMapping("/inbox/mark-viewed")
+    public Result<Integer> markInboxViewed(@AuthenticationPrincipal LoginUser user,
+                                           @RequestBody(required = false) FollowDtos.MarkViewedReq req) {
+        List<Long> ids = req == null ? null : req.ids();
+        boolean all = req != null && Boolean.TRUE.equals(req.all());
+        return Result.ok(service.markInboxViewed(user.id(), ids, all));
+    }
+
     /** 用该条创建任务（用户点「生成」）。
-     *  templateId（2026-12-08 用户需求）：总结模板。null/0=默认五段；-2=内容总结；-1=灵活总结；>0=自定义。
-     *  来源=前端「生成时选模板」弹窗（设置→常规开关控制是否弹；关时前端不传→走默认五段）。 */
+     *  templateId（2026-12-08 用户需求）：总结模板。null/0=标准总结；-1=灵活总结；>0=自定义（-2/-3 已下线按标准总结处理）。
+     *  来源=前端「生成时选模板」弹窗（设置→常规开关控制是否弹；关时前端不传→走标准总结）。 */
     @PostMapping("/videos/{id}/create-task")
     public Result<Long> createTask(@AuthenticationPrincipal LoginUser user, @PathVariable long id,
                                    @RequestParam(required = false) Long templateId) {

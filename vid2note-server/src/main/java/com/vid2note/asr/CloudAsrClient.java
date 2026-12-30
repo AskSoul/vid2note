@@ -114,7 +114,7 @@ public class CloudAsrClient {
             if (!upload.equals(audio)) {
                 try {
                     Files.deleteIfExists(upload);
-                } catch (Exception ignored) {
+                } catch (Exception ignored) { /* 删除临时上传文件失败可忽略 */
                 }
             }
         }
@@ -135,7 +135,7 @@ public class CloudAsrClient {
                 return new TestResult(true, System.currentTimeMillis() - start, "服务可达（models 端点不可用，转写接口可用即可）");
             }
             return fail(start, "HTTP " + e.getStatusCode().value() + ": " + snippet(e.getResponseBodyAsString()));
-        } catch (Exception e) {
+        } catch (Exception e) { /* 失败已通过 fail 返回错误信息 */
             return fail(start, rootMessage(e));
         }
     }
